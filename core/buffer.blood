@@ -1,0 +1,577 @@
+/// The document's text, addressed by UTF-8 byte offsets. Every offset passed in is clipped to the
+/// text and back to a scalar boundary, so no caller can split a scalar.
+///
+/// The text lives in chunks of a few KB under a Fenwick tree of their sizes: a lookup costs
+/// O(log n) plus one chunk scan, and a keystroke rewrites one chunk.
+namespace core
+
+priv const CHUNK_MAX: u64 = 4096
+priv const CHUNK_MIN: u64 = 1024
+/// Chunk size when text is cut up, leaving room to type before the next split.
+priv const CHUNK_FILL: u64 = 3072
+/// First guess at how much text around an offset settles a grapheme or word boundary.
+priv const NEARBY: u64 = 128
+
+/// What a piece of text adds up to, in every unit the buffer converts between.
+@derive(Copy, Eq, Show)
+priv struct Extent {
+    bytes: u64 = 0
+    scalars: u64 = 0
+    utf16: u64 = 0
+    breaks: u64 = 0
+}
+
+@derive(Copy)
+priv enum Unit { Bytes, Utf16, Breaks }
+
+/// Invariants: chunks are non-empty, start and end on scalar boundaries, and never split "\r\n".
+priv struct Chunk {
+    text: str
+    size: Extent
+}
+
+pub struct Buffer {
+    priv chunks: Vec<Chunk> = []
+    /// Fenwick tree over `chunks[i].size`.
+    priv tree: Vec<Extent> = []
+    priv total: Extent = Extent {}
+}
+
+/// A chunk and the extent of everything before it.
+@derive(Copy)
+priv struct Spot {
+    ix: u64
+    before: Extent
+}
+
+priv fn extent_add(a: Extent, b: Extent) -> Extent {
+    Extent {
+        bytes: a.bytes + b.bytes
+        scalars: a.scalars + b.scalars
+        utf16: a.utf16 + b.utf16
+        breaks: a.breaks + b.breaks
+    }
+}
+
+priv fn extent_sub(a: Extent, b: Extent) -> Extent {
+    Extent {
+        bytes: a.bytes - b.bytes
+        scalars: a.scalars - b.scalars
+        utf16: a.utf16 - b.utf16
+        breaks: a.breaks - b.breaks
+    }
+}
+
+priv fn extent_in(e: Extent, unit: Unit) -> u64 {
+    match unit {
+        .Bytes => e.bytes
+        .Utf16 => e.utf16
+        .Breaks => e.breaks
+    }
+}
+
+/// The end of the first line break that starts at or after `from`. Line breaks are those of
+/// UAX #14: LF, VT, FF, CR, CRLF, NEL, LS and PS.
+priv fn next_break(b: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i < b.len() {
+        while i + 32 <= b.len() {
+            let v = std.simd.u8x32.load(b, i)
+            let hits = (std.simd.u8x32.in_range(v, 10, 13) | (v == 0xC2u8) | (v == 0xE2u8)).bitmask()
+            if hits != 0 {
+                i += hits.trailing_zeros().to_u64()
+                break
+            }
+            i += 32
+        }
+        if i >= b.len() { break }
+        let c = b[i]
+        if c == '\r' && i + 1 < b.len() && b[i + 1] == '\n' { return .Some(i + 2) }
+        if c >= '\n' && c <= '\r' { return .Some(i + 1) }
+        if c == 0xC2 && i + 1 < b.len() && b[i + 1] == 0x85 { return .Some(i + 2) }
+        if c == 0xE2 && i + 2 < b.len() && b[i + 1] == 0x80 && (b[i + 2] | 1) == 0xA9 { return .Some(i + 3) }
+        i += 1
+    }
+    .None
+}
+
+/// How many UTF-16 units and scalars the bytes hold, counted at each scalar's first byte.
+priv fn count_units(b: [u8]) -> (u64, u64) {
+    let scalars: u64 = 0
+    let utf16: u64 = 0
+    let i: u64 = 0
+    while i + 32 <= b.len() {
+        let v = std.simd.u8x32.load(b, i)
+        let starts = 32 - std.simd.u8x32.in_range(v, 0x80, 0xBF).bitmask().popcount().to_u64()
+        scalars += starts
+        utf16 += starts + (v >= 0xF0u8).bitmask().popcount().to_u64()
+        i += 32
+    }
+    while i < b.len() {
+        if (b[i] & 0xC0) != 0x80 {
+            scalars += 1
+            utf16 += if b[i] >= 0xF0 { 2 } else { 1 }
+        }
+        i += 1
+    }
+    (scalars, utf16)
+}
+
+priv fn count_breaks(b: [u8]) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while next_break(b, at) is .Some(end) {
+        n += 1
+        at = end
+    }
+    n
+}
+
+priv fn extent_of(text: str) -> Extent {
+    let b: [u8] = text
+    let (scalars, utf16) = count_units(b)
+    Extent { bytes: b.len(), scalars, utf16, breaks: count_breaks(b) }
+}
+
+/// Byte offset of the scalar holding UTF-16 unit `units` of `b`.
+priv fn byte_of_utf16(b: [u8], units: u64) -> u64 {
+    let left = units
+    let i: u64 = 0
+    while i + 32 <= b.len() {
+        let (_, here) = count_units(b[i..i + 32])
+        if here > left { break }
+        left -= here
+        i += 32
+    }
+    while i < b.len() {
+        let lead = b[i]
+        if (lead & 0xC0) != 0x80 {
+            let width: u64 = if lead >= 0xF0 { 2 } else { 1 }
+            if width > left { return i }
+            left -= width
+        }
+        i += 1
+    }
+    i
+}
+
+priv fn push_chunks(text: str, mut out: Vec<Chunk>) {
+    let from: u64 = 0
+    while from < text.len() {
+        let left = text.len() - from
+        let to = if left <= CHUNK_MAX {
+            text.len()
+        } else {
+            let want = if left < 2 * CHUNK_FILL { left / 2 } else { CHUNK_FILL }
+            let cut = text.floor_char_boundary(from + want)
+            if text.byte(cut) == '\n' && text.byte(cut - 1) == '\r' { cut - 1 } else { cut }
+        }
+        let part: view str = text[from..to]
+        out.push(Chunk { text: part.to_owned(), size: extent_of(part) })
+        from = to
+    }
+}
+
+pub fn Buffer.new() -> Buffer { Buffer {} }
+
+pub fn Buffer.from_text(text: str) -> Buffer {
+    let b = Buffer { chunks: Vec.with_capacity(text.len() / CHUNK_FILL + 1) }
+    push_chunks(text, mut b.chunks)
+    reindex(mut b)
+    b
+}
+
+priv fn reindex(mut b: Buffer) {
+    let n = b.chunks.len()
+    let total = Extent {}
+    b.tree.clear()
+    for c in b.chunks {
+        b.tree.push(c.size)
+        total = extent_add(total, c.size)
+    }
+    for i in 1..n + 1 {
+        let up = i + (i & (~i + 1))
+        if up <= n { b.tree[up - 1] = extent_add(b.tree[up - 1], b.tree[i - 1]) }
+    }
+    b.total = total
+}
+
+/// Length in bytes.
+pub fn Buffer.len(b: Buffer) -> u64 { b.total.bytes }
+
+pub fn Buffer.is_empty(b: Buffer) -> bool { b.total.bytes == 0 }
+
+/// Length in UTF-16 units.
+pub fn Buffer.len_utf16(b: Buffer) -> u64 { b.total.utf16 }
+
+/// Number of lines. An empty document has one empty line, and a trailing line break starts
+/// another.
+pub fn Buffer.line_count(b: Buffer) -> u64 { b.total.breaks + 1 }
+
+/// The whole text, copied.
+pub fn Buffer.text(b: Buffer) -> str {
+    let out = str_with_room(b.len())
+    for c in b.chunks { out.push(c.text) }
+    out
+}
+
+/// An independent copy for background work. It copies every chunk; see `core/buffer_bench.blood`
+/// for the cost.
+pub fn Buffer.snapshot(b: Buffer) -> Buffer { b.clone() }
+
+/// The text in order, in pieces of at most 4 KB, for writing or scanning without one big copy.
+pub fn Buffer.chunk_count(b: Buffer) -> u64 { b.chunks.len() }
+
+pub fn Buffer.chunk(b: Buffer, ix: u64) -> view str { b.chunks[ix].text }
+
+priv fn str_with_room(n: u64) -> str { std.text.with_capacity(n) }
+
+/// The last chunk with at most `target` of `unit` before it.
+priv fn seek(b: Buffer, unit: Unit, target: u64) -> Spot {
+    let n = b.tree.len()
+    let step: u64 = 1
+    while step * 2 <= n { step *= 2 }
+    let ix: u64 = 0
+    let before = Extent {}
+    while step > 0 {
+        if ix + step <= n {
+            let next = extent_add(before, b.tree[ix + step - 1])
+            if extent_in(next, unit) <= target {
+                ix += step
+                before = next
+            }
+        }
+        step /= 2
+    }
+    Spot { ix, before }
+}
+
+/// Clip `at` into the document and back to a scalar boundary.
+pub fn Buffer.clip(b: Buffer, at: u64) -> u64 {
+    if at >= b.len() { return b.len() }
+    let s = seek(b, .Bytes, at)
+    s.before.bytes + b.chunks[s.ix].text.floor_char_boundary(at - s.before.bytes)
+}
+
+pub fn Buffer.clip_range(b: Buffer, r: Range) -> Range {
+    let start = b.clip(r.start)
+    let end = b.clip(r.end)
+    Range.new(start, if end > start { end } else { start })
+}
+
+pub fn Buffer.slice(b: Buffer, range: Range) -> str {
+    let r = b.clip_range(range)
+    if r.is_empty() { return "" }
+    let out = str_with_room(r.len())
+    let s = seek(b, .Bytes, r.start)
+    let ix = s.ix
+    let base = s.before.bytes
+    while base < r.end {
+        let text: view str = b.chunks[ix].text
+        let from = if r.start > base { r.start - base } else { 0 }
+        let to = if r.end - base < text.len() { r.end - base } else { text.len() }
+        let part: view str = text[from..to]
+        out.push(part)
+        base += text.len()
+        ix += 1
+    }
+    out
+}
+
+/// Everything before `at` (a scalar boundary), in every unit but line breaks.
+priv fn extent_before(b: Buffer, at: u64) -> Extent {
+    if at >= b.len() { return b.total }
+    let s = seek(b, .Bytes, at)
+    let bytes: [u8] = b.chunks[s.ix].text
+    let (scalars, utf16) = count_units(bytes[0..at - s.before.bytes])
+    extent_add(s.before, Extent { bytes: at - s.before.bytes, scalars, utf16 })
+}
+
+/// How many scalars `range` holds, without copying it.
+pub fn Buffer.scalar_count(b: Buffer, range: Range) -> u64 {
+    let r = b.clip_range(range)
+    extent_before(b, r.end).scalars - extent_before(b, r.start).scalars
+}
+
+/// Byte offset where line `ix` starts; `ix` must be a line.
+priv fn line_start(b: Buffer, ix: u64) -> u64 {
+    if ix == 0 { return 0 }
+    let s = seek(b, .Breaks, ix - 1)
+    let bytes: [u8] = b.chunks[s.ix].text
+    let at: u64 = 0
+    for _ in s.before.breaks..ix {
+        at = next_break(bytes, at) ?? bytes.len()
+    }
+    s.before.bytes + at
+}
+
+priv fn byte_at(b: Buffer, at: u64) -> u8 {
+    let s = seek(b, .Bytes, at)
+    b.chunks[s.ix].text.byte(at - s.before.bytes)
+}
+
+/// Byte range of line `ix` without its "\n" or "\r\n". The other line breaks stay in the range,
+/// and a line past the end is the last line.
+pub fn Buffer.line_range(b: Buffer, ix: u64) -> Range {
+    let last = b.line_count() - 1
+    if ix >= last { return Range.new(line_start(b, last), b.len()) }
+    let start = line_start(b, ix)
+    let end = line_start(b, ix + 1)
+    if byte_at(b, end - 1) == '\n' {
+        end -= 1
+        if end > start && byte_at(b, end - 1) == '\r' { end -= 1 }
+    }
+    Range.new(start, end)
+}
+
+/// Text of line `ix` without its terminator, as in `line_range`.
+pub fn Buffer.line(b: Buffer, ix: u64) -> str { b.slice(b.line_range(ix)) }
+
+/// The line holding `at`.
+pub fn Buffer.line_for_offset(b: Buffer, at: u64) -> u64 {
+    let off = b.clip(at)
+    if off == b.len() { return b.total.breaks }
+    let s = seek(b, .Bytes, off)
+    let bytes: [u8] = b.chunks[s.ix].text
+    let rel = off - s.before.bytes
+    let line = s.before.breaks
+    let from: u64 = 0
+    while next_break(bytes, from) is .Some(end) {
+        if end > rel { break }
+        line += 1
+        from = end
+    }
+    line
+}
+
+/// The UTF-16 offset of byte offset `at`, which is what macOS text input speaks.
+pub fn Buffer.offset_to_utf16(b: Buffer, at: u64) -> u64 { extent_before(b, b.clip(at)).utf16 }
+
+/// The byte offset of UTF-16 offset `units`, back to the scalar's start inside a surrogate pair.
+pub fn Buffer.offset_from_utf16(b: Buffer, units: u64) -> u64 {
+    if units >= b.total.utf16 { return b.len() }
+    let s = seek(b, .Utf16, units)
+    let bytes: [u8] = b.chunks[s.ix].text
+    s.before.bytes + byte_of_utf16(bytes, units - s.before.utf16)
+}
+
+/// Replace `range` with `text`, returning the text that was removed.
+pub fn Buffer.replace(mut b: Buffer, range: Range, text: str) -> str {
+    let r = b.clip_range(range)
+    if r.is_empty() && text.is_empty() { return "" }
+    let removed = b.slice(r)
+    if b.chunks.is_empty() {
+        push_chunks(text, mut b.chunks)
+        reindex(mut b)
+        return removed
+    }
+
+    // An offset at the very end belongs to the last chunk.
+    let final_ix = b.chunks.len() - 1
+    let final_start = b.len() - b.chunks[final_ix].text.len()
+    let a = if r.start >= final_start { (final_ix, final_start) } else { chunk_holding(b, r.start) }
+    let z = if r.end >= final_start { (final_ix, final_start) } else { chunk_holding(b, r.end) }
+    let head: view str = b.chunks[a.0].text[0..r.start - a.1]
+    let tail: view str = b.chunks[z.0].text[r.end - z.1..]
+    let body = str_with_room(head.len() + text.len() + tail.len())
+    body.push(head)
+    body.push(text)
+    body.push(tail)
+
+    let lo = a.0
+    let hi = z.0 + 1
+    while lo > 0 && (body.len() < CHUNK_MIN || (body.byte(0) == '\n' && b.chunks[lo - 1].text.ends_with("\r"))) {
+        lo -= 1
+        body = joined(b.chunks[lo].text, body)
+    }
+    while hi < b.chunks.len() && (body.len() < CHUNK_MIN || (body.ends_with("\r") && b.chunks[hi].text.byte(0) == '\n')) {
+        body = joined(body, b.chunks[hi].text)
+        hi += 1
+    }
+
+    if hi - lo == 1 && body.len() > 0 && body.len() <= CHUNK_MAX {
+        let size = extent_of(body)
+        resize_chunk(mut b, lo, size)
+        b.chunks[lo] = Chunk { text: body, size }
+        return removed
+    }
+    let after: Vec<Chunk> = []
+    while b.chunks.len() > hi {
+        if (try b.chunks.pop()).ok() is .Some(c) { after.push(c) }
+    }
+    b.chunks.truncate(lo)
+    push_chunks(body, mut b.chunks)
+    after.reverse()
+    b.chunks.append_move(move after)
+    reindex(mut b)
+    removed
+}
+
+priv fn chunk_holding(b: Buffer, at: u64) -> (u64, u64) {
+    let s = seek(b, .Bytes, at)
+    (s.ix, s.before.bytes)
+}
+
+priv fn joined(a: str, z: str) -> str {
+    let out = str_with_room(a.len() + z.len())
+    out.push(a)
+    out.push(z)
+    out
+}
+
+/// Record in the tree that chunk `ix` now measures `size`.
+priv fn resize_chunk(mut b: Buffer, ix: u64, size: Extent) {
+    let old = b.chunks[ix].size
+    let i = ix + 1
+    while i <= b.tree.len() {
+        b.tree[i - 1] = extent_add(extent_sub(b.tree[i - 1], old), size)
+        i += i & (~i + 1)
+    }
+    b.total = extent_add(extent_sub(b.total, old), size)
+}
+
+/// Whether a grapheme boundary falls between the scalars `s[at..mid]` and `s[mid..end]` whatever
+/// surrounds them. The rules that look further back (GB9c, GB11 to GB13) need a first scalar that
+/// extends what precedes it, or two that join on their own.
+priv fn is_grapheme_sync(s: str, at: u64, mid: u64, end: u64) -> bool {
+    if s.byte(at) < 128 && s.byte(mid) < 128 { return s.byte(at) != '\r' || s.byte(mid) != '\n' }
+    let pair: view str = s[at..end]
+    if std.text.next_grapheme(pair, 0) != mid - at { return false }
+    let alone: view str = s[at..mid]
+    let probe = joined("a", alone)
+    std.text.next_grapheme(probe, 0) == 1
+}
+
+/// The start of the grapheme that ends at `at`, looking back no further than `floor`, itself a
+/// boundary. `at` must be past `floor`.
+priv fn grapheme_start(b: Buffer, floor: u64, at: u64) -> u64 {
+    let span = NEARBY
+    loop {
+        let lo = if at - floor > span { b.clip(at - span) } else { floor }
+        let text = b.slice(Range.new(lo, at))
+        let end = text.len()
+        let mid = text.floor_char_boundary(end - 1)
+        let sync: u64 = 0
+        while mid > 0 {
+            let prev = text.floor_char_boundary(mid - 1)
+            if is_grapheme_sync(text, prev, mid, end) {
+                sync = mid
+                break
+            }
+            end = mid
+            mid = prev
+        }
+        if sync > 0 || lo == floor {
+            let known: view str = text[sync..]
+            return lo + sync + std.text.prev_grapheme(known, known.len())
+        }
+        span *= 4
+    }
+}
+
+/// Whether `at` falls between two grapheme clusters. An offset inside a scalar, or past the end,
+/// is not a boundary.
+pub fn Buffer.is_grapheme_boundary(b: Buffer, at: u64) -> bool {
+    if at > b.len() || b.clip(at) != at { return false }
+    if at == 0 || at == b.len() { return true }
+    let near = b.slice(Range.new(at, at + 4))
+    grapheme_start(b, 0, at + std.text.decode_char(near, 0).len) == at
+}
+
+/// The previous grapheme boundary. It never crosses into the previous line except to step over
+/// the line break itself.
+pub fn Buffer.prev_grapheme(b: Buffer, at: u64) -> u64 {
+    let off = b.clip(at)
+    let line = b.line_for_offset(off)
+    let start = line_start(b, line)
+    if off <= start { return if line == 0 { 0 } else { b.line_range(line - 1).end } }
+    grapheme_start(b, start, off)
+}
+
+/// The next grapheme boundary, stepping over a line break as one.
+pub fn Buffer.next_grapheme(b: Buffer, at: u64) -> u64 {
+    let off = b.clip(at)
+    let line = b.line_for_offset(off)
+    let end = b.line_range(line).end
+    if off >= end { return if line + 1 >= b.line_count() { b.len() } else { line_start(b, line + 1) } }
+    let span = NEARBY
+    loop {
+        let text = b.slice(Range.new(off, if end - off > span { off + span } else { end }))
+        let len = std.text.next_grapheme(text, 0)
+        if len < text.len() || off + len == end { return off + len }
+        span *= 4
+    }
+}
+
+/// Start of the word before `at`, as Option-Left moves on macOS.
+pub fn Buffer.prev_word(b: Buffer, at: u64) -> u64 {
+    let off = b.clip(at)
+    let start = line_start(b, b.line_for_offset(off))
+    if off <= start { return b.prev_grapheme(off) }
+    let span = NEARBY
+    loop {
+        let lo = if off - start > span { b.clip(off - span) } else { start }
+        let text = b.slice(Range.new(lo, off))
+        let sync: Option<u64> = if lo == start { .Some(0) } else { first_word_sync(text, text.len()) }
+        if sync is .Some(from) {
+            let found: Option<u64> = .None
+            let i = from
+            while i < text.len() {
+                let end = next_word_end(text, i).at
+                if has_word_char(text, i, end) { found = .Some(i) }
+                i = end
+            }
+            if found is .Some(word) { return lo + word }
+        }
+        if lo == start { return start }
+        span *= 4
+    }
+}
+
+/// End of the word after `at`, as Option-Right moves on macOS.
+pub fn Buffer.next_word(b: Buffer, at: u64) -> u64 {
+    let off = b.clip(at)
+    let end = b.line_range(b.line_for_offset(off)).end
+    if off >= end { return b.next_grapheme(off) }
+    let from = off
+    let span = NEARBY
+    while from < end {
+        let hi = if end - from > span { from + span } else { end }
+        let text = b.slice(Range.new(from, hi))
+        let i: u64 = 0
+        while i < text.len() {
+            let e = next_word_end(text, i)
+            if !e.settled && hi < end { break }
+            if has_word_char(text, i, e.at) { return from + e.at }
+            i = e.at
+        }
+        from += i
+        span *= 4
+    }
+    end
+}
+
+/// The segment touching `at`, for a double click: a word, or the run of spaces or the mark there.
+pub fn Buffer.word_range_at(b: Buffer, at: u64) -> Range {
+    let off = b.clip(at)
+    let line = b.line_range(b.line_for_offset(off))
+    if line.is_empty() || off > line.end { return Range.new(off, off) }
+    let span = NEARBY
+    loop {
+        let lo = if off - line.start > span { b.clip(off - span) } else { line.start }
+        let hi = if line.end - off > span { off + span } else { line.end }
+        let text = b.slice(Range.new(lo, hi))
+        let rel = off - lo
+        let sync: Option<u64> = if lo == line.start { .Some(0) } else { first_word_sync(text, rel) }
+        if sync is .Some(from) {
+            let i = from
+            while i < text.len() {
+                let e = next_word_end(text, i)
+                if !e.settled && hi < line.end { break }
+                if e.at > rel || (e.at == rel && off == line.end) { return Range.new(lo + i, lo + e.at) }
+                i = e.at
+            }
+        }
+        span *= 4
+    }
+}
