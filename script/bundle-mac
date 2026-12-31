@@ -14,6 +14,9 @@ app="build/BloodMD.app"
 mkdir -p build
 "$blood" build bloodmd.main "${1:---release}" -o build/bloodmd
 
+# What Blood built it for, so older Macs say so instead of failing to start it.
+minos="$(otool -l build/bloodmd | awk '$1 == "minos" { print $2; exit }')"
+
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp build/bloodmd "$app/Contents/MacOS/bloodmd"
@@ -53,7 +56,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key>
   <string>BloodMD</string>
   <key>LSMinimumSystemVersion</key>
-  <string>11.0</string>
+  <string>$minos</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key>

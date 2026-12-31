@@ -31,6 +31,12 @@ pub enum Ask {
     Snapshot
     /// Count the words of a large document.
     Count
+    /// Typed text, a key or a command that came while other work was waiting.
+    Type(str)
+    Press(ui.KeyIn, ui.Mods)
+    Run(Command)
+    /// The Dock icon was clicked.
+    Reopen
     /// Open the file at this path.
     Open(str)
     /// An alert's token, and the button that answered it.
@@ -52,11 +58,15 @@ pub struct Win {
     /// The window is key.
     pub key: bool = false
     pub hover: Spot = .None
+    /// The button the mouse went down on. It acts when the mouse comes up there.
+    pressed: Spot = .None
     /// Widths of the two segments of the view switch, and of the find query and count.
     pub source_w: f32 = 0.0
     pub formatted_w: f32 = 0.0
     pub query_w: f32 = 0.0
     pub count_w: f32 = 0.0
+    /// Width of the part of the query being composed.
+    pub marked_w: f32 = 0.0
     pub words: Option<core.Stats> = .None
     counted: Option<u64> = .None
     /// The version `count_at` was set for.
@@ -145,6 +155,7 @@ pub fn Win.layout(mut w: Win) needs { Measure } {
     }
     if w.find.open {
         w.query_w = width_of(w.find.query, 13.0)
+        w.marked_w = w.query_w - width_of(w.find.committed(), 13.0)
         w.count_w = width_of(w.editor.find_label(), 12.0)
     }
     let shown = std.num.max<f32>(w.h - w.top() - STATUS_H - OUTLINE_TOP, 0.0)
@@ -273,9 +284,7 @@ pub fn Win.command(mut w: Win, c: Command, now: u64) -> Option<Ask> {
             .Paste => return .Some(.Paste)
             .Copy => return if w.find.all_selected { .Some(.Copy(w.find.query.clone())) } else { .None }
             .SelectAll => { w.find.all_selected = !w.find.query.is_empty(); return .None }
-            .Cut | .Undo | .Redo | .Bold | .Italic | .Code | .Strikethrough | .Link
-                | .Heading1 | .Heading2 | .Heading3 | .Paragraph => return .None
-            _ => {}
+            _ => if c.edits_text() { return .None }
         }
     }
     match c {
@@ -400,13 +409,28 @@ pub fn Win.key(mut w: Win, k: ui.KeyIn, m: ui.Mods, now: u64) {
 }
 
 pub fn Win.mouse_down(mut w: Win, x: f32, y: f32, clicks: u32, shift: bool, now: u64) {
-    match w.spot_at(x, y) {
+    let spot = w.spot_at(x, y)
+    match spot {
         .Text => {
             w.find.focused = false
             w.sync_keyboard(now)
             let b = w.editor_box()
             w.editor.mouse_down(x - b.x, y - b.y, clicks, shift, now)
         }
+        .FindField => {
+            w.find.focused = true
+            w.find.all_selected = false
+            w.sync_keyboard(now)
+        }
+        _ => w.pressed = spot
+    }
+}
+
+pub fn Win.mouse_up(mut w: Win, x: f32, y: f32, now: u64) {
+    w.editor.mouse_up()
+    let spot = std.mem.replace(mut w.pressed, Spot.None)
+    if spot != w.spot_at(x, y) { return }
+    match spot {
         .Heading(ix) => {
             w.find.focused = false
             w.editor.jump_to(w.editor.structure.headings[ix].offset, now)
@@ -414,15 +438,10 @@ pub fn Win.mouse_down(mut w: Win, x: f32, y: f32, clicks: u32, shift: bool, now:
         }
         .Source => w.set_mode(.Source, now)
         .Formatted => w.set_mode(.Formatted, now)
-        .FindField => {
-            w.find.focused = true
-            w.find.all_selected = false
-            w.sync_keyboard(now)
-        }
         .FindPrevious => w.step(.Previous, now)
         .FindNext => w.step(.Next, now)
         .FindDone => w.close_find(now)
-        .None => {}
+        _ => {}
     }
 }
 

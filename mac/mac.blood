@@ -12,7 +12,7 @@ pub enum Event {
     /// The alert shown with `token` was answered with the button at `button`, or ended without an
     /// answer if there is no such button.
     Answer { token: u64, button: u64 }
-    /// The Dock icon was clicked with no window open.
+    /// The Dock icon was clicked while no window was showing.
     Reopen
 }
 
@@ -25,6 +25,27 @@ pub extern service Sys {
     fn bring_front(host: u64) = "bloodmd_mac_bring_front"
     fn set_document(host: u64, edited: bool, path: [u8]) = "bloodmd_mac_set_document"
     fn alert(host: u64, token: u64, critical: bool, title: [u8], detail: [u8], buttons: [u8]) -> bool = "bloodmd_mac_alert"
+}
+
+/// The part of `Sys` that shows things on a window, apart so tests can stand in for AppKit.
+pub service Desk {
+    fn bring_front(host: u64)
+    /// Shows an alert on window `host`. Its buttons are split by newlines, the default first.
+    fn alert(host: u64, token: u64, critical: bool, title: str, detail: str, buttons: str) -> bool
+}
+
+pub layer Desk.Live: Desk needs { Sys } {
+    fn bring_front(host: u64) { Sys.bring_front(host) }
+    fn alert(host: u64, token: u64, critical: bool, title: str, detail: str, buttons: str) -> bool {
+        Sys.alert(host, token, critical, title, detail, buttons)
+    }
+}
+
+/// The command a menu shortcut put in the text `ui` delivers. It starts with U+FDD0, which is not a
+/// character, so typing can't make one.
+pub fn command_in(text: str) -> Option<u64> {
+    if !text.starts_with("\u{FDD0}") { return .None }
+    (try std.num.parse_u64(text[3..])).ok()
 }
 
 /// The one call that other threads may make: it only writes a byte to a pipe.
@@ -53,7 +74,7 @@ pub fn next_event() -> Option<Event> needs { Sys } {
         match kind {
             1 => return .Some(.Command(a))
             // Blood strings are UTF-8, so a path that is not cannot be opened.
-            2 => try { return .Some(.Open(std.text.from_utf8_slice(text[0..n.to_u64()])?)) } catch { _ => {} }
+            2 => try { return .Some(.Open(std.text.from_utf8_slice(text[0..n.to_u64()])?)) } catch { std.Malformed => {} }
             3 => return .Some(.Appearance)
             4 => return .Some(.Answer { token: a, button: b })
             5 => return .Some(.Reopen)

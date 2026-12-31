@@ -24,7 +24,7 @@ Replace, image previews, syntax highlighting, tabs and themes are not in BloodMD
 
 ## Build
 
-You need macOS, [Blood](https://github.com/anomalyco/blood) 0.0.28 and the Xcode Command Line Tools.
+You need macOS 15 or later, [Blood](https://github.com/anomalyco/blood) 0.0.28 and the Xcode Command Line Tools.
 
 ```sh
 script/bundle-mac                        # builds and signs build/BloodMD.app

@@ -38,8 +38,10 @@ pub fn draw_window(w: Win, dark: bool, mut v: ui.View<Msg>) {
             .Key { key, .. } => if mods.cmd && key is .Char { .. } { .Pass } else { .Send(Msg.Key(id, key, mods)) }
             .Down { button: .Left, clicks } => .Send(Msg.Down(id, x, y, clicks, mods.shift))
             .Move => if dragging || w.spot_at(x, y) != hover { .Send(Msg.Move(id, x, y)) } else { .Take }
-            .Up { .. } => .Send(Msg.Up(id))
-            .Cancel => .Send(Msg.Up(id))
+            .Leave => .Send(Msg.Leave(id))
+            .Up { .. } => .Send(Msg.Up(id, x, y))
+            // Off every button, so nothing is clicked.
+            .Cancel => .Send(Msg.Up(id, -1.0, -1.0))
             .Wheel { dy, .. } => .Send(Msg.Wheel(id, x, y, dy))
             _ => .Pass
         }
@@ -177,6 +179,7 @@ priv fn draw_find(w: Win, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
         if q.all_selected { fill(mut v, R(x, top, w.query_w, 16.25), tint(t.background, t.selection)) }
         let (text, color) = if q.query.is_empty() { ("Find", t.text_secondary) } else { (q.query.clone(), t.text) }
         label(mut v, text, R(x, 0.0, w.query_w + 60.0, f.h), 13.0, ui.FACE_REGULAR, color, .Left)
+        if q.marked is .Some(_) { fill(mut v, R(x + w.query_w - w.marked_w, top + 15.25, w.marked_w, 1.0), t.text) }
         if q.focused && !q.all_selected && w.key { fill(mut v, R(x + w.query_w, top, 1.5, 16.25), t.cursor) }
     }
 }

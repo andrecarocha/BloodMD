@@ -1,0 +1,128 @@
+/// Drives the close, quit and save flows on real files, with nobody answering the alerts but the test.
+namespace bloodmd
+
+/// Every alert appears and waits.
+layer Desk.Silent: mac.Desk {
+    fn bring_front(_host: u64) {}
+    fn alert(_host: u64, _token: u64, _critical: bool, _title: str, _detail: str, _buttons: str) -> bool { true }
+}
+
+priv const SAVE: u64 = 0
+priv const DISCARD: u64 = 1
+priv const CANCEL: u64 = 2
+
+/// An app with one window on `path`, edited.
+priv fn edited(path: str) -> App needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume } {
+    let a = App {}
+    a.open([path.clone()])
+    a.wins[0].text("x", 0)
+    a
+}
+
+priv fn reply(mut a: App, ix: u64, button: u64) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
+    let .Some(p) = a.wins[ix].prompt else { return }
+    a.answer(p.token, button)
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "unreadable" } }
+
+test "Don't Save closes, unless the text changed while the question was up" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        let a = edited(path)
+        a.close(0, .Close)
+        a.wins[0].text("y", 0)
+        reply(mut a, 0, DISCARD)
+        assert a.wins.len() == 1 && a.wins[0].prompt is .Some(_)
+        reply(mut a, 0, CANCEL)
+        assert a.wins.len() == 1 && a.settled.is_empty()
+        a.close(0, .Close)
+        reply(mut a, 0, DISCARD)
+        assert a.wins.is_empty() && read(path) == ""
+    }
+}
+
+test "a failed save keeps the window and the unsaved text" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let folder = t.join("gone")?
+        std.sys.Fs.create_dir(folder)?
+        let a = edited("$folder/a.md")
+        std.sys.Fs.remove_tree(folder)?
+        a.close(0, .Close)
+        reply(mut a, 0, SAVE)
+        assert a.wins.len() == 1 && a.wins[0].editor.doc.is_dirty() && a.settled.is_empty()
+    }
+}
+
+test "saving over another app's change asks first" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        let a = edited(path)
+        std.sys.Fs.write(path, b"theirs")?
+        a.close(0, .Close)
+        reply(mut a, 0, SAVE)
+        assert read(path) == "theirs"
+        reply(mut a, 0, 0)
+        assert read(path) == "theirs" && a.wins.len() == 1 && a.wins[0].editor.doc.is_dirty()
+        a.save(0, false, .Stay)
+        reply(mut a, 0, 1)
+        assert read(path) == "x" && !a.wins[0].editor.doc.is_dirty()
+    }
+}
+
+test "quitting asks about each document, again after an edit, and Cancel stops it" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (one, two) = (t.join("1.md")?, t.join("2.md")?)
+        let a = edited(one)
+        a.open([two.clone()])
+        a.wins[1].text("x", 0)
+        a.quitting = true
+        a.quit_step()
+        assert a.wins[0].prompt is .Some(_) && a.wins[1].prompt is .None
+        reply(mut a, 0, DISCARD)
+        a.quit_step()
+        assert a.wins[1].prompt is .Some(_)
+        // The first document is edited after Don't Save, so it is asked about again.
+        a.wins[0].text("y", 0)
+        reply(mut a, 1, SAVE)
+        a.quit_step()
+        assert a.wins[0].prompt is .Some(_) && !a.quit && read(two) == "x"
+        reply(mut a, 0, CANCEL)
+        a.quit_step()
+        assert !a.quit && !a.quitting && a.wins.len() == 2
+        a.quitting = true
+        a.quit_step()
+        reply(mut a, 0, DISCARD)
+        a.quit_step()
+        assert a.quit && read(one) == ""
+    }
+}
+
+test "opening a file twice shows one window, and a path with no file makes one" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("new.md")?
+        let a = App {}
+        a.open([path.clone(), path.clone()])
+        assert a.wins.len() == 1 && read(path) == "" && !a.wins[0].editor.doc.is_dirty()
+    }
+}
+
+test "what is typed after a paste waits for it" {
+    let a = App {}
+    a.add(core.Document.new(), File {})
+    a.input(1, .Run(.Paste), 0)
+    a.input(1, .Type("y"), 0)
+    a.input(1, .Run(.SelectAll), 0)
+    assert a.todo == [(1, Ask.Paste), (1, .Type("y")), (1, .Run(.SelectAll))]
+    assert a.wins[0].editor.doc.text() == ""
+}

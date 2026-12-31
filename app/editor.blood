@@ -1,5 +1,5 @@
 /// The editor: a document, how it is shown, and the lines laid out for the visible part of it.
-/// Pure apart from `Measure`, so its behaviour is tested without a window. `editor_view` paints it.
+/// Pure apart from `Measure`, so its behaviour is tested without a window. `view.blood` paints it.
 ///
 /// Only visible lines are shaped. Off-screen heights come from a per-line cache, so scrolling a
 /// 100k-line file costs the same as scrolling a short one.
@@ -107,7 +107,10 @@ priv struct Search {
 priv struct TableWidths { key: u64, natural: Vec<f32> }
 
 @derive(Copy)
-priv struct Press { offset: u64, version: u64 }
+priv struct Press { x: f32, y: f32, offset: u64, version: u64 }
+
+/// How far a follow-up click may drift and still count as the same press.
+priv const PRESS_SLOP: f32 = 4.0
 
 pub struct Editor {
     pub doc: core.Document
@@ -708,9 +711,12 @@ pub fn Editor.mouse_down(mut e: Editor, x: f32, y: f32, clicks: u32, shift: bool
     }
     let offset = e.offset_at(x, y)
     if clicks > 1 {
-        if e.press is .Some(p) { if p.version == e.doc.version() { offset = p.offset } }
+        if e.press is .Some(p) {
+            let near = (p.x - x).abs() <= PRESS_SLOP && (p.y - y).abs() <= PRESS_SLOP
+            if near && p.version == e.doc.version() { offset = p.offset }
+        }
     } else {
-        e.press = .Some(Press { offset, version: e.doc.version() })
+        e.press = .Some(Press { x, y, offset, version: e.doc.version() })
     }
     match clicks {
         2 => {

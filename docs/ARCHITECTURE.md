@@ -61,6 +61,10 @@ Two threads help the window thread:
 
 ## Known limits
 
-- The whole document is parsed on every edit. That takes about 10 ms per megabyte.
+- The whole document is parsed on every edit. That takes about 10 ms per megabyte of dense Markdown.
+- An open find bar searches the document again on every edit, which takes a few milliseconds per
+  megabyte.
+- `ui` doesn't tell the app which text an input method wants replaced, so holding a key repeats it
+  instead of offering accents.
 - One line of hundreds of kilobytes is slow to type in, because the whole line is measured again.
 - `ui` cancels a logout while BloodMD asks about unsaved documents. Log out again afterwards.

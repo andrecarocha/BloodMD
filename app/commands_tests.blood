@@ -14,3 +14,8 @@ test "every command is in the menu bar once, under its own shortcut" {
         assert Command.from_id(c.id()) == .Some(c)
     }
 }
+
+test "only New, Open, Quit and Help work without a window" {
+    let off = idle_commands(.Nowhere)
+    assert [c for c in COMMANDS if !off.contains(c.id())] == [Command.New, .Open, .Quit, .Help]
+}

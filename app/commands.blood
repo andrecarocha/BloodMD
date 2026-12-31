@@ -49,6 +49,25 @@ pub fn Command.from_id(id: u64) -> Option<Command> {
     if id >= 1 && id <= COMMANDS.len() { .Some(COMMANDS[id - 1]) } else { .None }
 }
 
+/// What the commands act on.
+@derive(Copy, Eq, Show)
+pub enum Focus { Editor, FindField, Nowhere }
+
+/// The ids of the commands with nothing to act on, to grey out.
+pub fn idle_commands(focus: Focus) -> Vec<u64> {
+    match focus {
+        .Editor => []
+        .FindField => [c.id() for c in COMMANDS if c.edits_text()]
+        .Nowhere => [c.id() for c in COMMANDS if !(c is .New | .Open | .Quit | .Help)]
+    }
+}
+
+/// Whether the command changes the document, which it never does from the find field.
+pub fn Command.edits_text(c: Command) -> bool {
+    c is .Cut | .Undo | .Redo | .Bold | .Italic | .Code | .Strikethrough | .Link
+        | .Heading1 | .Heading2 | .Heading3 | .Paragraph
+}
+
 /// Title, key and modifiers (`c` command, `s` shift, `o` option, `t` control).
 priv fn Command.item(c: Command) -> (str, str, str) {
     match c {

@@ -13,7 +13,8 @@ pub enum Msg {
     Key(u64, ui.KeyIn, ui.Mods)
     Down(u64, f32, f32, u32, bool)
     Move(u64, f32, f32)
-    Up(u64)
+    Leave(u64)
+    Up(u64, f32, f32)
     Wheel(u64, f32, f32, f32)
 }
 
@@ -61,30 +62,35 @@ priv fn App.front_ix(a: App) -> Option<u64> {
     if a.wins.is_empty() { .None } else { .Some(a.wins.len() - 1) }
 }
 
+/// Where commands go now.
+priv fn App.focus(a: App) -> Focus {
+    match a.front_ix() { .Some(ix) => if a.wins[ix].find.focused { .FindField } else { .Editor }, .None => .Nowhere }
+}
+
 /// A window to measure text with. Every window has the same fonts.
 priv fn App.any_host(a: App) -> u64 {
     for w in a.wins { if w.host != 0 { return w.host } }
     0
 }
 
-priv fn App.add(mut a: App, move doc: core.Document, move file: File) {
+pub fn App.add(mut a: App, move doc: core.Document, move file: File) {
     a.wins.push(Win.new(a.next_id, move doc, move file))
     a.next_id += 1
 }
 
 /// Tells the user something on the front window, after any sheet it already shows.
-priv fn App.tell(mut a: App, critical: bool, title: str, detail: str) needs { mac.Sys } {
+priv fn App.tell(mut a: App, critical: bool, title: str, detail: str) needs { mac.Desk } {
     if a.wins.is_empty() { a.add(core.Document.new(), File {}) }
     let .Some(ix) = a.front_ix() else { return }
-    let _ = mac.Sys.alert(a.wins[ix].host, 0, critical, title, detail, "OK")
+    let _ = mac.Desk.alert(a.wins[ix].host, 0, critical, title, detail, "OK")
 }
 
 /// Asks a question on window `ix`. A window asks one at a time.
-priv fn App.ask(mut a: App, ix: u64, q: Question, title: str, detail: str) needs { mac.Sys } {
+priv fn App.ask(mut a: App, ix: u64, q: Question, title: str, detail: str) needs { mac.Desk } {
     if !(a.wins[ix].prompt is .None) { return }
     let token = a.next_token
     a.next_token += 1
-    if mac.Sys.alert(a.wins[ix].host, token, false, title, detail, q.buttons()) {
+    if mac.Desk.alert(a.wins[ix].host, token, false, title, detail, q.buttons()) {
         a.wins[ix].prompt = .Some(Prompt { token, question: q })
     }
 }
@@ -93,12 +99,12 @@ priv fn App.ask(mut a: App, ix: u64, q: Question, title: str, detail: str) needs
 
 /// Opens each path, bringing its window forward if it is already open, then shows one alert for
 /// those that failed. A path with no file becomes a new document saved there.
-priv fn App.open(mut a: App, paths: Vec<str>) needs { mac.Sys, std.sys.Fs, files.Sys } {
+pub fn App.open(mut a: App, paths: Vec<str>) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume } {
     let failed: Vec<(str, str)> = []
     for path in paths {
-        if a.showing(path) is .Some(ix) { mac.Sys.bring_front(a.wins[ix].host); continue }
+        if a.showing(path) is .Some(ix) { mac.Desk.bring_front(a.wins[ix].host); continue }
         try {
-            let got = files.open(path)?
+            let got = files.open_or_create(path)?
             let file = File { path: .Some(path.clone()), stamp: got.stamp }
             a.show(core.Document.from_text(got.text), move file)
         } catch { files.Failed { message } => failed.push((base_name(path), message)) }
@@ -146,7 +152,9 @@ priv fn desktop_reason(e: ui.desktop.Error) -> str {
     }
 }
 
-priv fn App.open_panel(mut a: App) needs { mac.Sys, std.sys.Fs, files.Sys, ui.desktop.Host } {
+priv fn App.open_panel(mut a: App) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
+    // Only Finder's files at launch take the untouched window's place.
+    a.launch = 0
     let options = ui.desktop.OpenFileOptions { prompt: .Some("Open"), allows_multiple: true }
     try {
         if ui.desktop.open_files(options)? is .Some(paths) { a.open(paths) }
@@ -156,7 +164,7 @@ priv fn App.open_panel(mut a: App) needs { mac.Sys, std.sys.Fs, files.Sys, ui.de
 // Saving and closing
 
 /// Saves window `ix`, asking for a name when it needs one, then goes on to `then`.
-priv fn App.save(mut a: App, ix: u64, rename: bool, then: Then) needs { mac.Sys, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
+pub fn App.save(mut a: App, ix: u64, rename: bool, then: Then) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
     if !(a.wins[ix].prompt is .None) { return }
     let text = a.wins[ix].editor.doc.text()
     let target = a.wins[ix].file.path.clone()
@@ -190,11 +198,11 @@ priv fn App.save(mut a: App, ix: u64, rename: bool, then: Then) needs { mac.Sys,
 }
 
 /// Finishes a save that ended with `failure`, or well if that is empty.
-priv fn App.saved(mut a: App, ix: u64, failure: str, then: Then) needs { mac.Sys } {
+priv fn App.saved(mut a: App, ix: u64, failure: str, then: Then) needs { mac.Desk } {
     if !failure.is_empty() {
         a.cancel_quit()
-        mac.Sys.bring_front(a.wins[ix].host)
-        let _ = mac.Sys.alert(a.wins[ix].host, 0, true, "The document could not be saved.", failure, "OK")
+        mac.Desk.bring_front(a.wins[ix].host)
+        let _ = mac.Desk.alert(a.wins[ix].host, 0, true, "The document could not be saved.", failure, "OK")
         return
     }
     let version = a.wins[ix].editor.doc.version()
@@ -225,11 +233,11 @@ priv fn App.name_panel(a: App, ix: u64) -> Option<str> needs { ui.desktop.Host }
 }
 
 /// Closes window `ix` once nothing in it can be lost.
-priv fn App.close(mut a: App, ix: u64, then: Then) needs { mac.Sys } {
+pub fn App.close(mut a: App, ix: u64, then: Then) needs { mac.Desk } {
     let doc = a.wins[ix].editor.doc
     if !doc.is_dirty() { a.go_on(ix, then); return }
     let version = doc.version()
-    mac.Sys.bring_front(a.wins[ix].host)
+    mac.Desk.bring_front(a.wins[ix].host)
     a.ask(ix, .SaveChanges { version, then }, "Do you want to save the changes you made to “${a.wins[ix].file.title()}”?",
         "Your changes will be lost if you don’t save them.")
 }
@@ -241,7 +249,7 @@ priv fn App.cancel_quit(mut a: App) {
 
 /// Asks about the next unsaved document, or quits when every one is saved or given up at the
 /// version it still has.
-priv fn App.quit_step(mut a: App) needs { mac.Sys } {
+pub fn App.quit_step(mut a: App) needs { mac.Desk } {
     if !a.quitting { return }
     for w in a.wins { if !(w.prompt is .None) { return } }
     for ix in 0..a.wins.len() {
@@ -257,7 +265,7 @@ priv fn App.quit_step(mut a: App) needs { mac.Sys } {
     a.quit = true
 }
 
-priv fn App.answer(mut a: App, token: u64, button: u64) needs { mac.Sys, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
+pub fn App.answer(mut a: App, token: u64, button: u64) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
     for ix in 0..a.wins.len() {
         let .Some(p) = a.wins[ix].prompt else { continue }
         if p.token != token { continue }
@@ -265,7 +273,14 @@ priv fn App.answer(mut a: App, token: u64, button: u64) needs { mac.Sys, std.sys
         match p.question {
             .SaveChanges { version, then } => match button {
                 0 => a.save(ix, false, then)
-                1 => if then is .Quit { a.discarded.push((a.wins[ix].id, version)) } else { a.go_on(ix, then) }
+                1 => if then is .Quit {
+                    a.discarded.push((a.wins[ix].id, version))
+                } else if a.wins[ix].editor.doc.version() == version {
+                    a.go_on(ix, then)
+                } else {
+                    // A command from the menu bar changed the text under the sheet.
+                    a.close(ix, then)
+                }
                 _ => a.cancel_quit()
             }
             .Overwrite { then } => {
@@ -283,21 +298,44 @@ priv fn App.answer(mut a: App, token: u64, button: u64) needs { mac.Sys, std.sys
 
 // Events
 
-/// Runs a command that needs no window, or hands it to the front one.
-priv fn App.command(mut a: App, c: Command, now: u64) {
+/// Runs a command. Returns the work it leaves for the loop, if any.
+priv fn App.command(mut a: App, c: Command, now: u64) -> Option<(u64, Ask)> {
     match c {
-        .New | .Open | .Help => a.todo.push((0, .App(c)))
-        .Quit => a.quitting = true
-        _ => if a.front_ix() is .Some(ix) {
-            if a.wins[ix].command(c, now) is .Some(ask) { a.todo.push((a.wins[ix].id, ask)) }
+        .New | .Open | .Help => .Some((0, .App(c)))
+        .Quit => { a.quitting = true; .None }
+        _ => {
+            let .Some(ix) = a.front_ix() else { return .None }
+            let id = a.wins[ix].id
+            match a.wins[ix].command(c, now) { .Some(ask) => .Some((id, ask)), .None => .None }
         }
     }
+}
+
+/// Handles typing, a key or a command, after whatever is still to do. A paste waits for the loop, and
+/// what was typed after it must land after it.
+pub fn App.input(mut a: App, id: u64, move ask: Ask, now: u64) {
+    if a.todo.is_empty() {
+        if a.perform(id, ask, now) is .Some(rest) { a.todo.push(rest) }
+    } else {
+        a.todo.push((id, ask))
+    }
+}
+
+/// Does the part of the work that needs neither AppKit nor the disk, and returns the rest.
+priv fn App.perform(mut a: App, id: u64, move ask: Ask, now: u64) -> Option<(u64, Ask)> {
+    match move ask {
+        .Run(c) => return a.command(c, now)
+        .Type(t) => if a.find(id) is .Some(ix) { a.wins[ix].text(t, now) }
+        .Press(k, mods) => if a.find(id) is .Some(ix) { a.wins[ix].key(k, mods, now) }
+        other => return .Some((id, other))
+    }
+    .None
 }
 
 priv fn App.update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>, now: u64) needs { Measure, mac.Sys } {
     let id: u64 = match m {
         .Change(id, _) | .CloseAsked(id) | .Tick(id) | .Text(id, _) | .Compose(id, _, _) | .Key(id, _, _)
-            | .Down(id, _, _, _, _) | .Move(id, _, _) | .Up(id) | .Wheel(id, _, _, _) => id
+            | .Down(id, _, _, _, _) | .Move(id, _, _) | .Leave(id) | .Up(id, _, _) | .Wheel(id, _, _, _) => id
         .Native => {
             a.drain(now)
             for ix in 0..a.wins.len() { a.lay(ix, now) }
@@ -322,12 +360,15 @@ priv fn App.update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>, now: u64) needs
             if a.wins[ix].take_snapshot(now) { a.todo.push((id, .Snapshot)) }
             return
         }
-        .Text(_, t) => a.wins[ix].text(t, now)
+        .Text(_, t) => if mac.command_in(t) is .Some(c) {
+            if Command.from_id(c) is .Some(c) { a.input(id, .Run(c), now) }
+        } else { a.input(id, .Type(t), now) }
         .Compose(_, t, caret) => a.wins[ix].compose(t, caret, now)
-        .Key(_, k, mods) => a.wins[ix].key(k, mods, now)
+        .Key(_, k, mods) => a.input(id, .Press(k, mods), now)
         .Down(_, x, y, clicks, shift) => a.wins[ix].mouse_down(x, y, clicks, shift, now)
         .Move(_, x, y) => a.wins[ix].mouse_move(x, y, now)
-        .Up(_) => a.wins[ix].editor.mouse_up()
+        .Leave(_) => a.wins[ix].hover = .None
+        .Up(_, x, y) => a.wins[ix].mouse_up(x, y, now)
         .Wheel(_, x, y, dy) => a.wins[ix].wheel(x, y, dy)
         .Native | .QuitAsked => {}
     }
@@ -346,11 +387,11 @@ priv fn App.lay(mut a: App, ix: u64, now: u64) needs { Measure } {
 priv fn App.drain(mut a: App, now: u64) needs { mac.Sys } {
     while mac.next_event() is .Some(e) {
         match move e {
-            .Command(id) => if Command.from_id(id) is .Some(c) { a.command(c, now) }
+            .Command(id) => if Command.from_id(id) is .Some(c) { a.input(0, .Run(c), now) }
             .Open(path) => a.todo.push((0, .Open(path)))
             .Appearance => a.dark = mac.Sys.is_dark()
             .Answer { token, button } => a.todo.push((0, .Answer(token, button)))
-            .Reopen => if a.wins.is_empty() { a.todo.push((0, .App(.New))) }
+            .Reopen => a.todo.push((0, .Reopen))
         }
     }
 }
@@ -361,7 +402,7 @@ priv fn App.recover(mut a: App, found: std.Result<files.Recovery, files.Failed>,
         .Ok(got) => got
         .Err(e) => {
             files.Sys.log("couldn't read the recovery folder: ${e.message}")
-            return .Some(Notice { warning: true, title: "BloodMD couldn’t read the recovery folder.", detail: MAY_BE_WAITING })
+            return .Some(Notice { title: "BloodMD couldn’t read the recovery folder.", detail: MAY_BE_WAITING })
         }
     }
     let reopened: Vec<Reopened> = []
@@ -375,7 +416,7 @@ priv fn App.recover(mut a: App, found: std.Result<files.Recovery, files.Failed>,
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    provide { ui.WindowHost, mac.Sys, mac.Wake, files.Sys, files.Volume.Live, ui.desktop.Host.Live, std.tasks.PoolTasks } {
+    provide { ui.WindowHost, mac.Sys, mac.Desk.Live, mac.Wake, files.Sys, files.Volume.Live, ui.desktop.Host.Live, std.tasks.PoolTasks } {
         let wake = mac.Sys.start()
         let r = ui.app.Runner.open<u64, Msg>()
         defer r.close()
@@ -417,8 +458,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
 /// Runs until the user quits.
 priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move notice: Option<Notice>, jobs: std.sync.Channel<Job>,
     texts: std.sync.Channel<Uncounted>, counts: std.sync.Channel<Counted>)
-    needs { ui.WindowHost, mac.Sys, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
+    needs { ui.WindowHost, mac.Sys, mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
     let ready = false
+    let shown_focus = Focus.Editor
     while r.next(mut a,
         { st, mut sh =>
             for w in st.wins {
@@ -458,10 +500,16 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
             redo = true
         }
         if a.wins.is_empty() { a.drain(now) }
+        let focus = a.focus()
+        if focus != shown_focus {
+            shown_focus = focus
+            mac.Sys.disable(idle_commands(focus))
+        }
         while ready && !a.todo.is_empty() {
             now = ui.WindowHost.now_ns()
             let (id, ask) = a.todo.try_remove(0).unwrap_or((0, .None))
             redo = redo || !(ask is .Snapshot | .Count)
+            let .Some((id, ask)) = a.perform(id, ask, now) else { continue }
             match move ask {
                 .Copy(text) => { let _ = r.with_window(id) { mut w => let _ = w.clipboard_write(text) } }
                 .Paste => {
@@ -490,10 +538,11 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
                     .Help => ui.desktop.open_url(HELP_URL) catch { e => a.tell(true, "The help page couldn’t be opened.", desktop_reason(e)) }
                     _ => {}
                 }
-                .None => {}
+                .Reopen => if a.front_ix() is .Some(ix) { mac.Desk.bring_front(a.wins[ix].host) } else { a.add(core.Document.new(), File {}) }
+                .None | .Run(_) | .Type(_) | .Press(_, _) => {}
             }
         }
-        if ready { if notice.take() is .Some(n) { a.tell(n.warning, n.title, n.detail) } }
+        if ready { if notice.take() is .Some(n) { a.tell(false, n.title, n.detail) } }
         a.quit_step()
         for (win, version) in a.settled { let _ = jobs.send(.Forget { win, version }) }
         a.settled.clear()

@@ -8,7 +8,6 @@ pub struct Reopened {
 }
 
 pub struct Notice {
-    pub warning: bool
     pub title: str
     pub detail: str
 }
@@ -21,9 +20,9 @@ pub fn recovery_notice(reopened: Vec<Reopened>, skipped: u64, incomplete: bool) 
     let unlisted = if incomplete { " BloodMD couldn’t read the whole recovery folder, so more unsaved documents may be waiting there for the next launch." } else { "" }
     if reopened.is_empty() {
         if skipped == 0 && !incomplete { return .None }
-        if skipped == 0 { return .Some(Notice { warning: true, title: "BloodMD couldn’t read the whole recovery folder.", detail: MAY_BE_WAITING }) }
+        if skipped == 0 { return .Some(Notice { title: "BloodMD couldn’t read the whole recovery folder.", detail: MAY_BE_WAITING }) }
         let title = if skipped == 1 { "BloodMD couldn’t reopen an unsaved document." } else { "BloodMD couldn’t reopen $skipped $documents." }
-        return .Some(Notice { warning: true, title, detail: "$retry$unlisted" })
+        return .Some(Notice { title, detail: "$retry$unlisted" })
     }
     let title = if reopened.len() == 1 { "BloodMD recovered unsaved changes to “${reopened[0].name}”." } else { "BloodMD recovered unsaved changes to ${reopened.len()} documents." }
     let detail = "Save to keep them. Files on disk stay as they were until you do."
@@ -37,7 +36,7 @@ pub fn recovery_notice(reopened: Vec<Reopened>, skipped: u64, incomplete: bool) 
     for r in reopened { if r.copy is .Some(_) { copies = true } }
     if copies { detail = "$detail Saving a copy asks for a new name." }
     if skipped > 0 { detail = "$detail $skipped more $documents couldn’t be reopened now. $retry" }
-    .Some(Notice { warning: false, title, detail: "$detail$unlisted" })
+    .Some(Notice { title, detail: "$detail$unlisted" })
 }
 
 pub const MAY_BE_WAITING: str = "Unsaved documents may be waiting there for the next launch."

@@ -7,7 +7,7 @@ test "nothing left behind says nothing" { assert recovery_notice([], 0, false) i
 
 test "one recovered document is named" {
     let .Some(n) = recovery_notice(one(.None), 0, false) else { assert false; return }
-    assert n.title == "BloodMD recovered unsaved changes to “a.md”." && n.detail == SAFE && !n.warning
+    assert n.title == "BloodMD recovered unsaved changes to “a.md”." && n.detail == SAFE
 }
 
 test "a copy says why and that saving asks for a name" {
@@ -22,9 +22,9 @@ test "several documents and leftovers are counted" {
     assert n.detail == "$SAFE 1 more unsaved document couldn’t be reopened now. BloodMD keeps it and tries again at the next launch."
 }
 
-test "a folder that gives nothing back is a warning" {
+test "a folder that gives nothing back says so" {
     let .Some(n) = recovery_notice([], 2, false) else { assert false; return }
-    assert n.warning && n.title == "BloodMD couldn’t reopen 2 unsaved documents."
+    assert n.title == "BloodMD couldn’t reopen 2 unsaved documents."
     let .Some(n) = recovery_notice([], 0, true) else { assert false; return }
-    assert n.warning && n.detail == MAY_BE_WAITING
+    assert n.detail == MAY_BE_WAITING
 }

@@ -345,19 +345,35 @@ test "a table draws as a grid and turns to source when the caret enters" {
     }
 }
 
+/// Inside the first task box in view.
+priv fn first_box(w: Win) -> (f32, f32) {
+    for l in w.editor.frame.lines {
+        if l.y > 0.0 && l.body is .Text { shaped, map: .Some(m), task: .Some(t) } {
+            let (x, _) = shaped.layout.caret(m.to_display(t.start))
+            return (SIDEBAR_W + w.editor.frame.x + x + 3.0, TITLEBAR_H + l.y + l.height / 2.0)
+        }
+    }
+    (0.0, 0.0)
+}
+
+test "clicking a task box far from the caret doesn't scroll" {
+    provide { Measure.Fixed } {
+        let w = formatted("top\n\n${"- [ ] milk\n".repeat(100)}")
+        w.wheel(600.0, 400.0, 1000.0)
+        w.layout()
+        let top = w.editor.frame.lines[0].range.start
+        let (x, y) = first_box(w)
+        w.mouse_down(x, y, 1, false, 0)
+        w.mouse_up(x, y, 0)
+        w.layout()
+        assert text_of(w).contains("[x]") && top > 0 && w.editor.frame.lines[0].range.start == top
+    }
+}
+
 test "clicking a task box toggles it, keeps the caret, and undoes" {
     provide { Measure.Fixed } {
         let w = formatted("top\n\n- [ ] milk\n- [x] eggs")
-        let box: Option<(f32, f32)> = .None
-        for l in w.editor.frame.lines {
-            if l.body is .Text { shaped, map: .Some(m), task: .Some(t) } {
-                if box is .None {
-                    let (x, _) = shaped.layout.caret(m.to_display(t.start))
-                    box = .Some((SIDEBAR_W + w.editor.frame.x + x + 3.0, TITLEBAR_H + l.y + l.height / 2.0))
-                }
-            }
-        }
-        let .Some((x, y)) = box else { assert false; return }
+        let (x, y) = first_box(w)
         w.mouse_down(x, y, 1, false, 0)
         w.editor.mouse_up()
         w.layout()
@@ -372,12 +388,45 @@ test "an outline row jumps to its heading and the outline follows edits" {
     provide { Measure.Fixed } {
         let w = window("# One\n\ntext\n\n## Two")
         assert w.editor.structure.headings.len() == 2
-        w.mouse_down(60.0, TITLEBAR_H + OUTLINE_TOP + OUTLINE_ROW * 1.5, 1, false, 0)
+        let y = TITLEBAR_H + OUTLINE_TOP + OUTLINE_ROW * 1.5
+        w.mouse_down(60.0, y, 1, false, 0)
+        w.mouse_up(400.0, y, 0)
+        assert head(w) == 0
+        w.mouse_down(60.0, y, 1, false, 0)
+        w.mouse_up(60.0, y, 0)
         w.layout()
         assert head(w) == 13
         press(mut w, .End)
         write(mut w, "\n\n# Three")
         assert w.editor.structure.headings.len() == 3
+    }
+}
+
+/// Everything about the text on screen that isn't its position: looks, faces, pieces and row heights.
+priv fn painted(w: Win) -> str {
+    let out = ""
+    for l in w.editor.frame.lines {
+        out.push("${l.y} ${l.height} ")
+        match l.body {
+            .Text { shaped, .. } => out.push("${shaped.looks} ${shaped.layout.faces} ${shaped.layout.pieces} ${shaped.layout.row_height}\n")
+            .Grid(g) => for c in g.cells { out.push("${c.shaped.looks} ${c.shaped.layout.faces} ${c.shaped.layout.pieces}\n") }
+            _ => {}
+        }
+    }
+    out
+}
+
+test "a line keeps no old look when only its style changes" {
+    provide { Measure.Fixed } {
+        // `word` turns into code, a heading, bold and a quote without changing itself.
+        let w = window("one\n\nword")
+        for text in ["one\n\nword", "```\n\nword", "one\n\nword\n---", "a\nword\nb", "**a\nword\nb**", "> a\nword\nb"] {
+            let _ = run(mut w, .SelectAll)
+            write(mut w, text)
+            w.editor.doc.move_to(0, false)
+            w.layout()
+            assert painted(w) == painted(window(text))
+        }
     }
 }
 
@@ -392,7 +441,7 @@ test "a frame that reuses the last one's lines matches a fresh one" {
             let fresh = formatted(text_of(w))
             fresh.editor.doc.move_to(caret, false)
             fresh.layout()
-            assert drawn(w) == drawn(fresh)
+            assert drawn(w) == drawn(fresh) && painted(w) == painted(fresh)
             for at in 0..text_of(w).len() + 1 { assert w.editor.caret(at) == fresh.editor.caret(at) }
         }
         // A narrower window wraps the same text again.
@@ -403,5 +452,68 @@ test "a frame that reuses the last one's lines matches a fresh one" {
         fresh.w = 520.0
         fresh.layout()
         for at in 0..text_of(w).len() + 1 { assert w.editor.caret(at) == fresh.editor.caret(at) }
+    }
+}
+
+test "a second click elsewhere picks the word under it" {
+    provide { Measure.Fixed } {
+        let w = window("one two\nthree")
+        click(mut w, 0, 1)
+        click(mut w, 1, 1, 2)
+        assert selected(w) == "three"
+    }
+}
+
+test "dragging in Formatted keeps the markup hidden until the mouse comes up" {
+    provide { Measure.Fixed } {
+        let w = formatted("top\n\nsome *soft* words")
+        let (x, y) = at(2, 0)
+        w.mouse_down(x, y, 1, false, 0)
+        w.layout()
+        assert drawn(w)[2] == "some soft words"
+        let (x, y) = at(2, 7)
+        w.mouse_move(x, y, 0)
+        w.layout()
+        assert drawn(w)[2] == "some soft words"
+        w.mouse_up(x, y, 0)
+        w.layout()
+        assert drawn(w)[2] == "some *soft* words"
+    }
+}
+
+test "lines above an edit keep their heights, and switching the view keeps the top line" {
+    provide { Measure.Fixed } {
+        // Headings are taller than the height guessed for a line never drawn.
+        let w = window("# head\n".repeat(100))
+        for _ in 0..40 { w.wheel(600.0, 400.0, 100.0); w.layout() }
+        let first = w.editor.frame.lines[2]
+        let (start, y) = (first.range.start, first.y)
+        click(mut w, 9, 0)
+        press(mut w, .Enter)
+        for l in w.editor.frame.lines { if l.range.start == start { assert l.y == y } }
+        let top = w.editor.frame.lines[0].range.start
+        w.set_mode(.Formatted, 0)
+        w.layout()
+        for l in w.editor.frame.lines { if l.range.start == top { assert l.y == PAD_TOP } }
+        assert w.editor.frame.lines[0].range.start < top
+    }
+}
+
+test "an older word count never replaces a newer one" {
+    provide { Measure.Fixed } {
+        let w = window("one two three")
+        w.take_count(Counted { win: 1, version: 0, stats: core.Stats { words: 99 } })
+        assert w.words is .Some(s) && s.words == 3
+    }
+}
+
+test "text being composed is not searched for, and is measured for its underline" {
+    provide { Measure.Fixed } {
+        let w = window("ab abc")
+        let _ = run(mut w, .Find)
+        write(mut w, "ab")
+        w.compose("c", 1, 0)
+        w.layout()
+        assert w.find.query == "abc" && w.editor.find_count() == 2 && w.marked_w == 13.0
     }
 }
