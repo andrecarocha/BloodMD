@@ -44,6 +44,16 @@ test "Don't Save closes, unless the text changed while the question was up" {
     }
 }
 
+test "a command chosen while a question is up goes to the window it is about" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent, Measure.Fixed } {
+        let a = windows(["one", "two"])
+        a.wins[0].text("x", 0)
+        a.close(0, .Close)
+        a.event(.Command(Command.Heading1.id()), 0)
+        assert body(a, 0) == "# xone" && body(a, 1) == "two"
+    }
+}
+
 test "a failed save keeps the window and the unsaved text" {
     provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
         let t = std.r#test.TempDir.new()?
@@ -216,6 +226,38 @@ test "a command lays out the window it acted on before the next key" {
 layer Desk.Noted(seen: std.sync.Channel<u64>): mac.Desk {
     fn bring_front(host: u64) { let _ = seen.send(host) }
     fn alert(_host: u64, _token: u64, _critical: bool, _title: str, _detail: str, _buttons: str) -> bool { true }
+}
+
+test "a file never takes the place of a launch window that was typed in" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        std.sys.Fs.write(path, b"text")?
+        let a = App {}
+        a.add(core.Document.new(), File {})
+        a.launch = 1
+        a.wins[0].text("typed", 0)
+        a.open([path])
+        assert a.wins.len() == 2 && body(a, 0) == "typed" && body(a, 1) == "text"
+    }
+}
+
+test "messages from the window and the shim reach the app" {
+    provide { Measure.Fixed } {
+        let a = windows(["one", "two"])
+        a.handle(.Change(1, ui.WindowInfo { w: 900.0, h: 700.0, focused: true }), 0)
+        assert a.front == 1 && a.wins[0].key && a.wins[0].w == 900.0
+        a.handle(.Change(1, ui.WindowInfo { w: 900.0, h: 700.0 }), 0)
+        assert a.front == 1 && !a.wins[0].key
+        a.handle(.CloseAsked(2), 0)
+        a.event(.Answer { token: 5, button: 1 }, 0)
+        a.event(.Open("/a.md"), 0)
+        a.event(.Reopen, 0)
+        assert a.todo == [(2, Ask.Close), (0, .Answer(5, 1)), (0, .Open("/a.md")), (0, .Reopen)]
+        a.handle(.QuitAsked, 0)
+        assert a.quitting
+    }
 }
 
 test "a file that takes the untouched launch window's place brings it forward" {

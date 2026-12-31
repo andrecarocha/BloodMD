@@ -26,7 +26,7 @@ pub struct App {
     next_id: u64 = 1
     next_token: u64 = 1
     dark: bool = true
-    /// The last window that was key.
+    /// The last window that was key, opened or brought forward.
     front: u64 = 0
     /// The untitled window every launch opens with. A file opened while it is untouched takes its
     /// place, since Finder's files arrive only after the first window.
@@ -59,7 +59,7 @@ priv fn App.find(a: App, id: u64) -> Option<u64> {
     .None
 }
 
-/// The window commands and alerts go to: the last one that was key, else the newest.
+/// The window commands and alerts go to: `front`, or the newest once that has closed.
 priv fn App.front_ix(a: App) -> Option<u64> {
     if a.find(a.front) is .Some(ix) { return .Some(ix) }
     if a.wins.is_empty() { .None } else { .Some(a.wins.len() - 1) }
@@ -214,7 +214,7 @@ pub fn App.save(mut a: App, ix: u64, rename: bool, then: Then) needs { mac.Desk,
 priv fn App.saved(mut a: App, ix: u64, failure: str, then: Then) needs { mac.Desk } {
     if !failure.is_empty() {
         a.cancel_quit()
-        mac.Desk.bring_front(a.wins[ix].host)
+        a.bring_front(ix)
         let _ = mac.Desk.alert(a.wins[ix].host, 0, true, "The document could not be saved.", failure, "OK")
         return
     }
@@ -250,7 +250,7 @@ pub fn App.close(mut a: App, ix: u64, then: Then) needs { mac.Desk } {
     let doc = a.wins[ix].editor.doc
     if !doc.is_dirty() { a.go_on(ix, then); return }
     let version = doc.version()
-    mac.Desk.bring_front(a.wins[ix].host)
+    a.bring_front(ix)
     a.ask(ix, .SaveChanges { version, then }, "Do you want to save the changes you made to “${a.wins[ix].file.title()}”?",
         "Your changes will be lost if you don’t save them.")
 }

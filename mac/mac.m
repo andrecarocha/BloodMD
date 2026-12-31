@@ -41,8 +41,8 @@ static void push_event(uint32_t kind, uint64_t a, uint64_t b, NSData *text) {
              atStart:NO];
 }
 
-// What a menu item does while an open or save panel is up: the editing shortcuts work in the panel's
-// own fields, and the rest do nothing.
+// What a menu item does in a window that isn't a document's, such as an open or save panel: the
+// editing shortcuts work in its own text, and the rest do nothing.
 static SEL panel_action(NSMenuItem *item) {
     NSString *key = item.keyEquivalent;
     bool shift = item.keyEquivalentModifierMask & NSEventModifierFlagShift;
@@ -54,6 +54,14 @@ static SEL panel_action(NSMenuItem *item) {
         : [key isEqualToString:@"a"]  ? @selector(selectAll:)
                                       : NULL;
 }
+
+// The key window if it is neither a document's nor a sheet: the About panel.
+static NSWindow *other_window(void) {
+    NSWindow *win = NSApp.keyWindow;
+    return win && !win.sheetParent && ![win.firstResponder isKindOfClass:objc_getClass("UiMetalView")] ? win : nil;
+}
+
+static bool closes(NSMenuItem *item) { return [item.keyEquivalent isEqualToString:@"w"]; }
 
 // Whether a document window is open and not minimized.
 static bool window_on_screen(void) {
@@ -76,6 +84,12 @@ static bool window_on_screen(void) {
         if (action) [NSApp sendAction:action to:nil from:item];
         return;
     }
+    NSWindow *other = [needWindow containsObject:@(item.tag)] ? other_window() : nil;
+    if (other) {
+        if (closes(item)) [other performClose:nil];
+        else if (panel_action(item)) [NSApp sendAction:panel_action(item) to:nil from:item];
+        return;
+    }
     // Typed text reaches the app through ui's own queue, so a shortcut goes there too or it would run
     // before or after keys pressed around it. ui drops text being composed, so then the pipe has to do.
     NSView<NSTextInputClient> *view = (NSView<NSTextInputClient> *)NSApp.keyWindow.firstResponder;
@@ -88,6 +102,7 @@ static bool window_on_screen(void) {
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (NSApp.modalWindow) return panel_action(item) != NULL;
+    if ([needWindow containsObject:@(item.tag)] && other_window()) return closes(item) || panel_action(item);
     // Checked here, because a window tells the app nothing when it is minimized.
     if ([needWindow containsObject:@(item.tag)] && !window_on_screen()) return NO;
     return ![disabled containsObject:@(item.tag)];

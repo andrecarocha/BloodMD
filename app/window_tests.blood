@@ -190,6 +190,21 @@ test "a paste into the find field keeps text being composed, unless all is selec
     }
 }
 
+test "⌘ and ⌃ with Enter or Tab do nothing" {
+    provide { Measure.Fixed } {
+        let w = window("cat cat")
+        for m in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
+            press(mut w, .Enter, m)
+            press(mut w, .Tab, m)
+        }
+        assert text_of(w) == "cat cat"
+        let _ = run(mut w, .Find)
+        write(mut w, "cat")
+        press(mut w, .Enter, ui.Mods { cmd: true })
+        assert w.editor.find_label() == "1 of 2"
+    }
+}
+
 test "undo belongs to the document, never to the find field" {
     provide { Measure.Fixed } {
         let w = window("")

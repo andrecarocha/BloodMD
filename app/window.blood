@@ -356,6 +356,7 @@ pub fn Win.compose(mut w: Win, text: str, caret: u64, now: u64) {
 }
 
 pub fn Win.key(mut w: Win, k: ui.KeyIn, m: ui.Mods, now: u64) {
+    if k is .Enter | .Tab && (m.cmd || m.ctrl) { return }
     if w.find.focused {
         match k {
             .Space => w.text(" ", now)
@@ -368,7 +369,6 @@ pub fn Win.key(mut w: Win, k: ui.KeyIn, m: ui.Mods, now: u64) {
     }
     let s = m.shift
     match k {
-        .Enter | .Tab if m.cmd || m.ctrl => {}
         .Space => w.editor.type_text(" ", now)
         .Enter => w.editor.apply(now) { mut d => d.newline(now) }
         .Tab => if s { w.editor.apply(now) { mut d => d.indent(true, now) } } else { w.editor.apply(now) { mut d => d.tab(now) } }
