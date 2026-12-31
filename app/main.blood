@@ -1,0 +1,9 @@
+namespace bloodmd
+
+@derive(Copy, Eq) pub enum Msg { Noop }
+@derive(Copy) pub struct State {}
+
+fn draw(_s: State, mut v: ui.View<Msg>) { v.label("BloodMD") }
+fn on(mut _s: State, move _m: Msg, mut _c: ui.Cmds<Msg>) {}
+
+pub fn main() -> u8 { provide { ui.WindowHost } { ui.app.run("BloodMD", 900.0, 700.0, State {}, draw, on) } }
