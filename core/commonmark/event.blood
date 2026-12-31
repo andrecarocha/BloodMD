@@ -71,7 +71,10 @@ pub fn Parser.text_of(p: Parser, b: [u8], node: Node) -> str {
     if node.n > 0 && !(node.kind is .Text) { return p.strings[node.n - 1].clone() }
     if !(node.kind is .Code) { return std.text.from_utf8_lossy(b[node.start..node.end]) }
     let from = skip_char(b, node.start, '`')
-    let to = node.end - (from - node.start)
+    // The last element of an ATX heading takes the whitespace after it into its range.
+    let to = node.end
+    while b[to - 1] != '`' { to -= 1 }
+    to -= from - node.start
     std.text.from_utf8_lossy(trim_code(b[from..to]))
 }
 

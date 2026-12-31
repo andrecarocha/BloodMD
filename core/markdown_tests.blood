@@ -65,7 +65,7 @@ test "every fixture gives Tern's output" {
             std.test.assert_eq_str("$name", got, std.sys.Fs.read_text("$dir/$name.golden")?)
             compared += 1
         }
-        assert compared == 52
+        assert compared == 54
     }
 }
 

@@ -1,0 +1,156 @@
+words 18 minutes 1
+span 0..2 h1,syntax
+span 2..3 h1,code,syntax
+span 3..4 h1,code
+span 4..5 h1,code,syntax
+span 5..9 h1
+span 9..10 plain
+span 10..13 h2,syntax
+span 13..14 h2,code,syntax
+span 14..16 h2,code
+span 16..17 h2,code,syntax
+span 17..18 h2
+span 18..19 plain
+span 19..23 h3,syntax
+span 23..25 h3,code,syntax
+span 25..27 h3,code
+span 27..29 h3,code,syntax
+span 29..30 h3
+span 30..31 plain
+span 31..33 h1,syntax
+span 33..36 h1,html
+span 36..38 h1
+span 38..39 plain
+span 39..41 h1,syntax
+span 41..42 h1,link,syntax
+span 42..53 h1,link
+span 53..54 h1,link,syntax
+span 54..56 h1
+span 56..57 plain
+span 57..59 h1,syntax
+span 59..60 h1,link,syntax
+span 60..61 h1,link
+span 61..65 h1,link,url,syntax
+span 65..67 h1
+span 67..68 plain
+span 68..70 h1,syntax
+span 70..71 h1,emphasis,syntax
+span 71..72 h1,emphasis
+span 72..73 h1,emphasis,syntax
+span 73..76 h1
+span 76..77 plain
+span 77..79 h1,syntax
+span 79..85 h1
+span 85..86 plain
+span 86..88 h1,syntax
+span 88..90 h1,link,syntax
+span 90..91 h1,link
+span 91..95 h1,link,syntax
+span 95..97 h1
+span 97..98 plain
+span 98..100 h1,syntax
+span 100..101 h1
+span 101..102 h1,syntax
+span 102..105 h1
+span 105..115 plain
+span 115..122 syntax
+span 122..123 plain
+block 0..9
+block 10..18
+block 19..30
+block 31..38
+block 39..56
+block 57..67
+block 68..76
+block 77..85
+block 86..97
+block 98..105
+block 106..115
+block 115..122
+heading 1 0 "a b\t"
+heading 2 10 "c"
+heading 3 19 "d"
+heading 1 31 "\t"
+heading 1 39 "https://x.y\t"
+heading 1 57 "a\t"
+heading 1 68 "a\t#"
+heading 1 77 "[^1]\t"
+heading 1 86 "x"
+heading 1 98 "a\\\t"
+line 0 0..8 text active 0..1 heading 0
+  replace 0..3 ""
+  replace 4..5 ""
+  shown "a b\t"
+  to_display 0 0 0 0 1 1 2 3 4
+  to_buffer 3 4 6 7 8
+line 1 9..9 source active 1..2 selected 0..1 heading 0
+line 2 10..17 text active 2..3 selected 1..2 heading 1
+  replace 0..4 ""
+  replace 6..7 ""
+  shown "c`"
+  to_display 0 0 0 0 0 1 2 2
+  to_buffer 4 5 6
+line 3 18..18 source active 3..4 selected 2..3 heading 1
+line 4 19..29 text active 4..6 selected 3..4 heading 2
+  replace 0..6 ""
+  replace 8..10 ""
+  shown "d`"
+  to_display 0 0 0 0 0 0 0 1 2 2 2
+  to_buffer 6 7 8
+line 5 29..29 source active 4..6 selected 4..6 heading 2
+line 6 30..30 source active 6..7 selected 4..6 heading 2
+line 7 31..37 text active 7..8 selected 6..7 heading 3
+  replace 0..2 ""
+  shown "<b>\t"
+  to_display 0 0 0 1 2 3 4
+  to_buffer 2 3 4 5 6
+line 8 38..38 source active 8..9 selected 7..8 heading 3
+line 9 39..55 text active 9..10 selected 8..9 heading 4
+  replace 0..3 ""
+  replace 14..15 ""
+  shown "https://x.y\t"
+  to_display 0 0 0 0 1 2 3 4 5 6 7 8 9 10 11 11 12
+  to_buffer 3 4 5 6 7 8 9 10 11 12 13 14 16
+line 10 56..56 source active 10..11 selected 9..10 heading 4
+line 11 57..66 text active 11..12 selected 10..11 heading 5
+  replace 0..3 ""
+  replace 4..8 ""
+  shown "a\t"
+  to_display 0 0 0 0 1 1 1 1 1 2
+  to_buffer 3 4 9
+line 12 67..67 source active 12..13 selected 11..12 heading 5
+line 13 68..75 text active 13..14 selected 12..13 heading 6
+  replace 0..3 ""
+  replace 4..5 ""
+  shown "a\t#"
+  to_display 0 0 0 0 1 1 2 3
+  to_buffer 3 4 6 7
+line 14 76..76 source active 14..15 selected 13..14 heading 6
+line 15 77..84 text active 15..16 selected 14..15 heading 7
+  replace 0..2 ""
+  shown "[^1]\t"
+  to_display 0 0 0 1 2 3 4 5
+  to_buffer 2 3 4 5 6 7
+line 16 85..85 source active 16..17 selected 15..16 heading 7
+line 17 86..96 text active 17..18 selected 16..17 heading 8
+  replace 0..4 ""
+  replace 5..9 ""
+  shown "x\t"
+  to_display 0 0 0 0 0 1 1 1 1 1 2
+  to_buffer 4 5 10
+line 18 97..97 source active 18..19 selected 17..18 heading 8
+line 19 98..104 text active 19..20 selected 18..19 heading 9
+  replace 0..2 ""
+  replace 3..4 ""
+  shown "a\\\t"
+  to_display 0 0 0 1 1 2 3
+  to_buffer 2 3 5 6
+line 20 105..105 source active 20..21 selected 19..20 heading 9
+line 21 106..113 source active 21..23 selected 20..21 heading 9
+line 22 114..114 source active 21..23 selected 21..23 heading 9
+line 23 115..122 text active 23..24 selected 21..23 heading 9
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 24 123..123 source active 24..25 selected 23..24 heading 9

@@ -308,7 +308,9 @@ priv fn add_text(mut a: Analyzer, text: str, base: u64, p: core.commonmark.Parse
     match e.kind {
         .Text | .Entity | .Spaces | .Backslash => {
             is_text = true
-            if e.kind is .Entity {
+            // One at the end of an ATX heading can take a trailing tab or form feed into its range.
+            // It is drawn as its source then.
+            if e.kind is .Entity && b[range.end - 1] == ';' {
                 a.structure.entities.push(Entity { range, text: unbreak(p.text_of(b[base..], node)) })
             }
             if range.start > 0 && b[range.start - 1] == '\\' && range.start < b.len && core.commonmark.is_ascii_punct(b[range.start]) {
