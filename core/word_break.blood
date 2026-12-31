@@ -123,17 +123,6 @@ priv fn next_word_end(s: str, from: u64) -> WordEnd {
     WordEnd { at: i, settled: false }
 }
 
-/// Whether `s[from..to]` has a letter or a number, which makes a segment a word.
-priv fn has_word_char(s: str, from: u64, to: u64) -> bool {
-    let i = from
-    while i < to {
-        let d = std.text.decode_char(s, i)
-        if std.text.is_alphanumeric(d.c) { return true }
-        i += d.len
-    }
-    false
-}
-
 /// The first offset in `s` that is a word boundary whatever comes before `s`, at or before
 /// `limit`.
 priv fn first_word_sync(s: str, limit: u64) -> Option<u64> {

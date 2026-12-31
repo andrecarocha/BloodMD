@@ -519,7 +519,7 @@ pub fn Buffer.prev_word(b: Buffer, at: u64) -> u64 {
             let i = from
             while i < text.len() {
                 let end = next_word_end(text, i).at
-                if has_word_char(text, i, end) { found = .Some(i) }
+                if core.commonmark.has_alphanumeric(text, i, end) { found = .Some(i) }
                 i = end
             }
             if found is .Some(word) { return lo + word }
@@ -543,7 +543,7 @@ pub fn Buffer.next_word(b: Buffer, at: u64) -> u64 {
         while i < text.len() {
             let e = next_word_end(text, i)
             if !e.settled && hi < end { break }
-            if has_word_char(text, i, e.at) { return from + e.at }
+            if core.commonmark.has_alphanumeric(text, i, e.at) { return from + e.at }
             i = e.at
         }
         from += i
