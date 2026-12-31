@@ -82,3 +82,84 @@ test "clicking on a caret position lands on it" (seed: u64, mut random: std.Tape
         for i in 1..l.rows.len() { assert l.rows[i - 1].end == l.rows[i].start }
     }
 }
+
+/// `Measure.Fixed` for text of one direction, which runs right to left if its first letter does.
+layer Measure.Both: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Fixed } { Measure.offsets(text, face, stops, mut out) }
+        if direction(std.text.from_utf8(text) catch { std.Malformed { .. } => "" }) == .Some(true) {
+            let all: Vec<f32> = []
+            provide { Measure.Fixed } { Measure.offsets(text, face, [text.len()], mut all) }
+            out = [all[0] - x for x in out]
+        }
+    }
+}
+
+priv fn placed(l: LineLayout, text: str) -> Vec<(u64, f32, f32, str)> {
+    [(p.row, p.x, p.w, text[p.start..p.end].clone()) for p in l.pieces]
+}
+
+test "right-to-left text wraps and starts on the right" {
+    provide { Measure.Both } {
+        let text = "שלום עולם"
+        let l = lay_line(text, [FaceRun { len: text.len(), face: TEN }], 60.0, 20.0)
+        assert placed(l, text) == [(0, 0.0, 10.0, " "), (0, 10.0, 40.0, "שלום"), (1, 0.0, 40.0, "עולם")]
+        assert l.caret(0) == (50.0, 0.0) && l.caret(2) == (40.0, 0.0)
+        assert l.caret(9) == (40.0, 20.0) && l.caret(text.len()) == (0.0, 20.0)
+        assert l.hit(49.0, 5.0) == 0 && l.hit(1.0, 25.0) == text.len() && l.hit(31.0, 25.0) == 11
+        assert l.is_past_end(-1.0, 25.0) && !l.is_past_end(60.0, 25.0)
+        // From the second letter to the second letter of the next row.
+        assert l.band(2, 11, 60.0, 0.0) == [(0, 0.0, 40.0), (1, 30.0, 10.0)]
+        assert l.band(2, 9, 60.0, 0.0) == [(0, 0.0, 40.0)]
+        assert width_of(text, TEN) == 90.0
+    }
+}
+
+test "words of both directions stand in reading order" {
+    provide { Measure.Both } {
+        // The runs of a line, and what is drawn from left to right.
+        let cases: Vec<(Vec<str>, str)> = [
+            (["אב ", "גד", " הו"], "הו| |גד| |אב"),
+            (["אב ", "one ", "two", " גד"], "גד| |one| |two| |אב"),
+            (["אב one two גד"], "גד| |one| |two| |אב"),
+            (["one ", "אב", " ", "גד", " two"], "one| |גד| |אב| |two"),
+            (["one אב גד two"], "one| |גד| |אב| |two"),
+            (["# ", "אב"], "אב| |#"),
+            (["- ", "[ ] ", "אב"], "אב| |[ ]| |-"),
+        ]
+        for (parts, want) in cases {
+            let text = ""
+            let runs: Vec<FaceRun> = []
+            for p in parts { text.push(p); runs.push(FaceRun { len: p.len(), face: TEN }) }
+            let l = lay_line(text, runs, 1000.0, 20.0)
+            let x: f32 = 0.0
+            let drawn = ""
+            for p in l.pieces {
+                assert p.x == x
+                x += p.w
+                if !drawn.is_empty() { drawn.push("|") }
+                drawn.push(text[p.start..p.end])
+            }
+            assert drawn == want
+            assert l.width() == std.text.grapheme_count(text).to_f32() * 10.0
+        }
+    }
+}
+
+test "clicking on a letter of either direction lands beside it" (seed: u64, mut random: std.Tape) {
+    let words: Vec<str> = ["a", "word", " ", " ", "שלום", "אב", "é", "مرحبا"]
+    let text = ""
+    for _ in 0..random.pick(12) { text.push(words[random.pick(words.len())]) }
+    let wrap = 30.0 + random.pick(12).to_f32() * 10.0
+    provide { Measure.Both } {
+        let l = lay_line(text, [FaceRun { len: text.len(), face: TEN }], wrap, 20.0)
+        let at: u64 = 0
+        while at < text.len() {
+            // Two offsets can share a place where the direction changes.
+            let (x, y) = l.caret(at)
+            assert l.caret(l.hit(x, y + 1.0)) == (x, y)
+            at = std.text.next_grapheme(text, at)
+        }
+        for p in l.pieces { assert p.w > 0.0 && p.x >= 0.0 && p.x + p.w <= l.width() }
+    }
+}

@@ -174,13 +174,14 @@ priv fn draw_find(w: Win, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
     let room = f.w - 16.0 - if count.is_empty() { 0.0 } else { w.count_w + 8.0 }
     area(mut v, "query", R(f.x + 8.0, f.y, room, f.h), clip) { mut v =>
         let q = w.find
-        let x = -std.num.max<f32>(w.query_w + 2.0 - room, 0.0)
+        let x = -std.num.max<f32>(w.query_end + 2.0 - room, 0.0)
         let top = (f.h - 16.25) / 2.0
         if q.all_selected { fill(mut v, R(x, top, w.query_w, 16.25), tint(t.background, t.selection)) }
         let (text, color) = if q.query.is_empty() { ("Find", t.text_secondary) } else { (q.query.clone(), t.text) }
         label(mut v, text, R(x, 0.0, w.query_w + 60.0, f.h), 13.0, ui.FACE_REGULAR, color, .Left)
-        if q.marked is .Some(_) { fill(mut v, R(x + w.query_w - w.marked_w, top + 15.25, w.marked_w, 1.0), t.text) }
-        if q.focused && !q.all_selected && w.key { fill(mut v, R(x + w.query_w, top, 1.5, 16.25), t.cursor) }
+        let marked = if w.query_end < w.query_w { w.query_end } else { w.query_w - w.marked_w }
+        if q.marked is .Some(_) { fill(mut v, R(x + marked, top + 15.25, w.marked_w, 1.0), t.text) }
+        if q.focused && !q.all_selected && w.key { fill(mut v, R(x + w.query_end, top, 1.5, 16.25), t.cursor) }
     }
 }
 

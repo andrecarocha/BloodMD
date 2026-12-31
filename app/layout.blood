@@ -39,8 +39,9 @@ pub struct Piece {
     pub w: f32
 }
 
-/// A laid-out line. `xs[i]` is the x of byte `i` on the row that holds it, and a byte inside a
-/// grapheme shares the grapheme's x. `ends[r]` is the x after the last byte of row `r`.
+/// A laid-out line. `xs[i]` is the x of a caret at byte `i` on the row that holds it, and a byte inside
+/// a grapheme shares the grapheme's x. `ends[r]` is the width of row `r`, and `stops[r]` the x of a
+/// caret after its last byte, which in right-to-left text is on the left.
 pub struct LineLayout {
     pub rows: Vec<Row>
     pub pieces: Vec<Piece>
@@ -49,6 +50,7 @@ pub struct LineLayout {
     pub row_height: f32
     xs: Vec<f32>
     ends: Vec<f32>
+    stops: Vec<f32>
 }
 
 pub fn LineLayout.height(l: LineLayout) -> f32 { l.row_height * l.rows.len().to_f32() }
@@ -66,10 +68,174 @@ priv fn is_ideograph(c: u32) -> bool {
         || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x20000 && c <= 0x3FFFF)
 }
 
+/// Whether text runs right to left from this character: `.None` for digits, spaces and punctuation,
+/// which follow the letters around them.
+priv fn runs_left(c: std.text.Char) -> Option<bool> {
+    let u: u32 = c
+    if (u >= 0x590 && u <= 0x8FF) || (u >= 0xFB1D && u <= 0xFDFF) || (u >= 0xFE70 && u <= 0xFEFC)
+        || (u >= 0x10800 && u <= 0x10FFF) || (u >= 0x1E800 && u <= 0x1EFFF) { return .Some(true) }
+    if std.text.is_alphabetic(c) { .Some(false) } else { .None }
+}
+
+/// The direction of the first letter in `text`, which decides that of the whole.
+priv fn direction(text: str) -> Option<bool> {
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let to = runs_left(d.c)
+        if to is .Some(_) { return to }
+        i += d.len
+    }
+    .None
+}
+
+priv fn has_right_to_left(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        // Every right-to-left letter starts with a byte from 0xD6 up.
+        if text.byte(i) < 0xD6 { i += 1; continue }
+        let d = std.text.decode_char(text, i)
+        if runs_left(d.c) == .Some(true) { return true }
+        i += d.len
+    }
+    false
+}
+
+/// The left to right order of a row's pieces, given each one's direction and the line's.
+priv fn visual_order(dirs: Vec<Option<bool>>, base: bool) -> Vec<u64> {
+    let n = dirs.len()
+    // Punctuation between two pieces of one direction joins them.
+    let before: Vec<Option<bool>> = []
+    let last: Option<bool> = .None
+    for d in dirs { before.push(last); if d is .Some(_) { last = d } }
+    let known: Vec<bool> = Vec.filled(n, base)
+    let after: Option<bool> = .None
+    for k in 0..n {
+        let i = n - 1 - k
+        if dirs[i] is .Some(d) { known[i] = d; after = dirs[i] }
+        else if after is .Some(a) { if before[i] == after { known[i] = a } }
+    }
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < n {
+        let end = i + 1
+        while end < n && known[end] == known[i] { end += 1 }
+        let group: Vec<u64> = if known[i] { [end - 1 - k for k in 0..end - i] } else { [k for k in i..end] }
+        if base { group.append_copy(out); out = group } else { out.append_copy(group) }
+        i = end
+    }
+    out
+}
+
+/// The offsets of the grapheme starts in `text`, and its end.
+priv fn grapheme_stops(text: Vec<u8>) -> Vec<u64> {
+    let stops: Vec<u64> = []
+    let p: u64 = 0
+    while p < text.len() {
+        stops.push(p)
+        p = std.text.next_grapheme_bytes(text.view_of(), p)
+    }
+    stops.push(text.len())
+    stops
+}
+
+/// How wide text with these caret positions is. They don't rise from 0 when it runs right to left.
+priv fn span_of(xs: Vec<f32>) -> f32 {
+    let (lo, hi) = (xs[0], xs[0])
+    for x in xs { lo = std.num.min<f32>(lo, x); hi = std.num.max<f32>(hi, x) }
+    hi - lo
+}
+
+/// The width of `text` on one row.
+pub fn width_of(text: str, face: Face) -> f32 needs { Measure } {
+    if text.is_empty() { return 0.0 }
+    let bytes = std.bytes.of_str(text)
+    let xs: Vec<f32> = []
+    Measure.offsets(bytes, face, grapheme_stops(bytes), mut xs)
+    span_of(xs)
+}
+
+/// How far each stop is into `part` if every word stood alone, for choosing where to wrap text that
+/// runs right to left.
+priv fn advances(part: Vec<u8>, face: Face, stops: Vec<u64>) -> Vec<f32> needs { Measure } {
+    let out: Vec<f32> = [0.0]
+    let i: u64 = 0
+    while i + 1 < stops.len() {
+        let end = i + 1
+        while end + 1 < stops.len() && part[stops[end] - 1] != ' ' { end += 1 }
+        let xs: Vec<f32> = []
+        Measure.offsets(part[stops[i]..stops[end]].to_vec(), face, [s - stops[i] for s in stops[i..end + 1]], mut xs)
+        let from = out[i]
+        let width = span_of(xs)
+        let along: f32 = 0.0
+        for k in 1..xs.len() {
+            along += (xs[k] - xs[k - 1]).abs()
+            out.push(from + if k + 1 == xs.len() { width } else { std.num.min<f32>(along, width) })
+        }
+        i = end
+    }
+    out
+}
+
+/// Splits a piece where its direction can change: into words and the spaces between them. One without
+/// letters stays whole, so "[ ]" keeps its shape.
+priv fn split_words(p: Piece, text: str) -> Vec<Piece> {
+    let lettered = direction(text[p.start..p.end]) is .Some(_)
+    let out: Vec<Piece> = []
+    let from = p.start
+    let core_end = p.end
+    while core_end > p.start && text.byte(core_end - 1) == ' ' { core_end -= 1 }
+    let in_core = false
+    for i in p.start + 1..p.end {
+        let turns = (text.byte(i - 1) == ' ') != (text.byte(i) == ' ')
+        if text.byte(i - 1) != ' ' { in_core = true }
+        if turns && (lettered || !in_core || i == core_end) {
+            out.push(Piece { start: from, end: i, ..p })
+            from = i
+        }
+    }
+    out.push(Piece { start: from, end: p.end, ..p })
+    out
+}
+
+/// Places the words of a line with right-to-left text. Each is measured again by itself, as it will be
+/// drawn, because its letters don't stand where they would in the unwrapped line.
+priv fn LineLayout.turn(mut l: LineLayout, text: str) needs { Measure } {
+    let base = direction(text).unwrap_or(false)
+    let pieces: Vec<Piece> = []
+    for r in 0..l.rows.len() {
+        let words: Vec<Piece> = []
+        for p in l.pieces { if p.row == r { words.append_copy(split_words(p, text)) } }
+        let dirs = [direction(text[p.start..p.end]) for p in words]
+        let x: f32 = 0.0
+        for k in visual_order(dirs, base) {
+            let p = words[k]
+            let part = std.bytes.of_str(text[p.start..p.end])
+            let stops = grapheme_stops(part)
+            let xs: Vec<f32> = []
+            Measure.offsets(part, l.faces[p.run], stops, mut xs)
+            // Alone, spaces and punctuation run left to right. A caret in them goes with the line.
+            let w = span_of(xs)
+            if base && dirs[k] is .None { xs = [w - at for at in xs] }
+            for i in 0..stops.len() - 1 { for b in stops[i]..stops[i + 1] { l.xs[p.start + b] = x + xs[i] } }
+            if k + 1 == words.len() { l.stops[r] = x + xs[xs.len() - 1] }
+            pieces.push(Piece { x, w, ..p })
+            x += w
+        }
+        l.ends[r] = x
+    }
+    l.pieces = pieces
+    l.xs[text.len()] = l.stops[l.rows.len() - 1]
+}
+
+/// Whether row `r` starts on the right.
+priv fn LineLayout.is_reversed(l: LineLayout, r: u64) -> bool { l.xs[l.rows[r].start] > l.stops[r] }
+
 /// Lays `text` out in rows at most `wrap` wide. Spaces at a wrap hang past the edge, as in AppKit.
 pub fn lay_line(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> LineLayout needs { Measure } {
     let bytes = std.bytes.of_str(text)
     let n = bytes.len()
+    let turned = has_right_to_left(text)
     // Unwrapped advance of every byte: `at[i]` is where byte `i` would sit on one endless row.
     let at: Vec<f32> = Vec.filled(n + 1, 0.0)
     let starts: Vec<u64> = []
@@ -79,15 +245,9 @@ pub fn lay_line(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> Li
         let end = std.num.min(from + run.len, n)
         if end > from {
             let part = bytes[from..end].to_vec()
-            let stops: Vec<u64> = []
-            let p: u64 = 0
-            while p < part.len() {
-                stops.push(p)
-                p = std.text.next_grapheme_bytes(part.view_of(), p)
-            }
-            stops.push(part.len())
+            let stops = grapheme_stops(part)
             let xs: Vec<f32> = []
-            Measure.offsets(part, run.face, stops, mut xs)
+            if turned { xs = advances(part, run.face, stops) } else { Measure.offsets(part, run.face, stops, mut xs) }
             for i in 0..stops.len() - 1 {
                 starts.push(from + stops[i])
                 for b in stops[i]..stops[i + 1] { at[from + b] = base + xs[i] }
@@ -142,7 +302,9 @@ pub fn lay_line(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> Li
         }
     }
     xs[n] = ends[rows.len() - 1]
-    LineLayout { rows, pieces, faces: [r.face for r in runs], row_height, xs, ends }
+    let l = LineLayout { rows, pieces, faces: [r.face for r in runs], row_height, xs, stops: ends.clone(), ends }
+    if turned { l.turn(text) }
+    l
 }
 
 /// The row holding a caret at `byte`. At a wrap the caret belongs to the start of the next row.
@@ -169,7 +331,7 @@ pub fn LineLayout.hit(l: LineLayout, x: f32, y: f32) -> u64 {
     while r + 1 < l.rows.len() && y >= l.row_height * (r + 1).to_f32() { r += 1 }
     let row = l.rows[r]
     let best = row.start
-    let best_d = (x - 0.0).abs()
+    let best_d = (x - l.xs[row.start]).abs()
     let prev: f32 = -1.0
     for b in row.start..row.end {
         let at = l.xs[b]
@@ -181,13 +343,13 @@ pub fn LineLayout.hit(l: LineLayout, x: f32, y: f32) -> u64 {
         prev = at
     }
     // The end of a wrapped row is the start of the next one, so only the last row offers it.
-    if r + 1 == l.rows.len() && (x - l.ends[r]).abs() < best_d { row.end } else { best }
+    if r + 1 == l.rows.len() && (x - l.stops[r]).abs() < best_d { row.end } else { best }
 }
 
-/// Whether a point at `x` on the row at `y` is past the row's last glyph.
+/// Whether a point at `x` on the row at `y` is past the end of the row's text.
 pub fn LineLayout.is_past_end(l: LineLayout, x: f32, y: f32) -> bool {
     let r = std.num.min((std.num.max<f32>(y, 0.0) / l.row_height).to_u64(), l.rows.len() - 1)
-    x > l.ends[r]
+    if l.is_reversed(r) { x < 0.0 } else { x > l.ends[r] }
 }
 
 /// Highlight strips `(row, x, w)` from display byte `from` to `to`. Every row but the last runs to
@@ -200,9 +362,9 @@ pub fn LineLayout.band(l: LineLayout, from: u64, to: u64, wrap: f32, tail: f32) 
     if at_wrap { last -= 1 }
     let out: Vec<(u64, f32, f32)> = []
     for r in first..last + 1 {
-        let x0 = if r == first { l.xs[from] } else { 0.0 }
-        let x1 = if r < last { wrap } else if at_wrap { l.ends[r] } else { l.xs[to] }
-        // Right-to-left text runs the other way.
+        let reversed = l.is_reversed(r)
+        let x0 = if r == first { l.xs[from] } else if reversed { l.ends[r] } else { 0.0 }
+        let x1 = if r < last { if reversed { 0.0 } else { wrap } } else if at_wrap { l.stops[r] } else { l.xs[to] }
         let left = std.num.min<f32>(x0, x1)
         let w = (x1 - x0).abs() + if r == last { tail } else { 0.0 }
         if w > 0.0 { out.push((r, left, w)) }

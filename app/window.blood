@@ -62,6 +62,8 @@ pub struct Win {
     pub source_w: f32 = 0.0
     pub formatted_w: f32 = 0.0
     pub query_w: f32 = 0.0
+    /// Where the caret after the query stands: at its left when it runs right to left.
+    pub query_end: f32 = 0.0
     pub count_w: f32 = 0.0
     /// Width of the part of the query being composed.
     pub marked_w: f32 = 0.0
@@ -146,15 +148,19 @@ pub fn Win.spot_at(w: Win, x: f32, y: f32) -> Spot {
 // Layout
 
 /// Measures the chrome's text and lays out the visible lines.
+priv fn regular(size: f32) -> Face { Face { slot: ui.FACE_REGULAR, size } }
+
 pub fn Win.layout(mut w: Win) needs { Measure } {
     if w.source_w == 0.0 {
-        w.source_w = width_of("Source", 12.0)
-        w.formatted_w = width_of("Formatted", 12.0)
+        w.source_w = width_of("Source", regular(12.0))
+        w.formatted_w = width_of("Formatted", regular(12.0))
     }
     if w.find.open {
-        w.query_w = width_of(w.find.query, 13.0)
-        w.marked_w = w.query_w - width_of(w.find.committed(), 13.0)
-        w.count_w = width_of(w.editor.find_label(), 12.0)
+        let line = lay_line(w.find.query, [FaceRun { len: w.find.query.len(), face: regular(13.0) }], std.f32.MAX, 16.25)
+        w.query_w = line.width()
+        w.query_end = line.caret(w.find.query.len()).0
+        w.marked_w = w.query_w - width_of(w.find.committed(), regular(13.0))
+        w.count_w = width_of(w.editor.find_label(), regular(12.0))
     }
     let shown = std.num.max<f32>(w.h - w.top() - STATUS_H - OUTLINE_TOP, 0.0)
     let all = w.editor.structure.headings.len().to_f32() * OUTLINE_ROW
@@ -163,18 +169,11 @@ pub fn Win.layout(mut w: Win) needs { Measure } {
     w.editor.layout(b.w, b.h)
 }
 
-priv fn width_of(text: str, size: f32) -> f32 needs { Measure } {
-    if text.is_empty() { return 0.0 }
-    let out: Vec<f32> = []
-    Measure.offsets(std.bytes.of_str(text), Face { slot: ui.FACE_REGULAR, size }, [text.len()], mut out)
-    if out.is_empty() { 0.0 } else { out[0] }
-}
-
 /// Where the caret an input method follows stands, in the window.
 pub fn Win.ime_box(w: Win) -> ui.Rect {
     if w.find.focused {
         let f = w.field_box()
-        return ui.Rect.new(f.x + 8.0 + std.num.min<f32>(w.query_w, f.w - 16.0), f.y + 4.0, 1.0, 16.0)
+        return ui.Rect.new(f.x + 8.0 + std.num.min<f32>(w.query_end, f.w - 16.0), f.y + 4.0, 1.0, 16.0)
     }
     let b = w.editor_box()
     match w.editor.caret(w.editor.doc.selection().head) {
@@ -356,13 +355,13 @@ pub fn Win.compose(mut w: Win, text: str, caret: u64, now: u64) {
 }
 
 pub fn Win.key(mut w: Win, k: ui.KeyIn, m: ui.Mods, now: u64) {
-    if k is .Enter | .Tab && (m.cmd || m.ctrl) { return }
+    if k is .Enter | .Tab | .Space && (m.cmd || m.ctrl) { return }
     if w.find.focused {
         match k {
             .Space => w.text(" ", now)
             .Enter => w.step(if m.shift { .Previous } else { .Next }, now)
             .Escape => w.close_find(now)
-            .Backspace => { w.find.backspace(); w.query_changed(now) }
+            .Backspace => if !(m.cmd || m.ctrl || m.opt) { w.find.backspace(); w.query_changed(now) }
             _ => {}
         }
         return
@@ -453,5 +452,7 @@ pub fn Win.mouse_move(mut w: Win, x: f32, y: f32, now: u64) {
 }
 
 pub fn Win.wheel(mut w: Win, x: f32, y: f32, dy: f32) {
-    if w.outline && x < SIDEBAR_W && y > w.top() { w.outline_scroll += dy } else { w.editor.scroll_by(dy) }
+    let b = w.editor_box()
+    if y < b.y || y >= b.y + b.h { return }
+    if x < b.x { w.outline_scroll += dy } else { w.editor.scroll_by(dy) }
 }

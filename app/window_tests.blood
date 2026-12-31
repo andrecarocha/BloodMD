@@ -129,10 +129,11 @@ test "moving the caret off screen scrolls to it, and up and down still work ther
     }
 }
 
-test "scrolling stops at both ends" {
+test "scrolling stops at both ends, and the titlebar doesn't scroll" {
     provide { Measure.Fixed } {
         let w = window("line\n".repeat(500))
         w.wheel(600.0, 400.0, -50.0)
+        w.wheel(600.0, 5.0, 100.0)
         w.layout()
         assert w.editor.frame.first == 0 && w.editor.frame.lines[0].y == PAD_TOP
         w.wheel(600.0, 400.0, 1000000.0)
@@ -190,18 +191,30 @@ test "a paste into the find field keeps text being composed, unless all is selec
     }
 }
 
-test "⌘ and ⌃ with Enter or Tab do nothing" {
+test "⌘ and ⌃ with Enter, Tab or Space do nothing" {
     provide { Measure.Fixed } {
         let w = window("cat cat")
         for m in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
             press(mut w, .Enter, m)
             press(mut w, .Tab, m)
+            press(mut w, .Space, m)
         }
         assert text_of(w) == "cat cat"
         let _ = run(mut w, .Find)
         write(mut w, "cat")
         press(mut w, .Enter, ui.Mods { cmd: true })
-        assert w.editor.find_label() == "1 of 2"
+        press(mut w, .Space, ui.Mods { ctrl: true })
+        press(mut w, .Backspace, ui.Mods { opt: true })
+        assert w.editor.find_label() == "1 of 2" && w.find.query == "cat"
+    }
+}
+
+test "a right-to-left query is as wide as its letters, with the caret on the left" {
+    provide { Measure.Both } {
+        let w = window("text")
+        let _ = run(mut w, .Find)
+        write(mut w, "שלום")
+        assert w.query_w == 52.0 && w.query_end == 0.0
     }
 }
 

@@ -63,7 +63,10 @@ test "a failed save keeps the window and the unsaved text" {
         let a = edited("$folder/a.md")
         std.sys.Fs.remove_tree(folder)?
         a.close(0, .Close)
+        a.add(core.Document.new(), File {})
         reply(mut a, 0, SAVE)
+        assert a.front == 1
+        let _ = a.wins.try_remove(1)
         assert a.wins.len() == 1 && a.wins[0].editor.doc.is_dirty() && a.settled.is_empty()
     }
 }
@@ -81,8 +84,11 @@ test "saving over another app's change asks first" {
         reply(mut a, 0, 0)
         assert read(path) == "theirs" && a.wins.len() == 1 && a.wins[0].editor.doc.is_dirty()
         a.save(0, false, .Stay)
+        assert a.settled.is_empty()
         reply(mut a, 0, 1)
         assert read(path) == "x" && !a.wins[0].editor.doc.is_dirty()
+        // Its recovery snapshot is no longer needed.
+        assert a.settled == [(1, a.wins[0].editor.doc.version())]
     }
 }
 
@@ -95,6 +101,7 @@ test "quitting asks about each document, again after an edit, and Cancel stops i
         a.open([two.clone()])
         a.wins[1].text("x", 0)
         a.quitting = true
+        a.quit_step()
         a.quit_step()
         assert a.wins[0].prompt is .Some(_) && a.wins[1].prompt is .None
         reply(mut a, 0, DISCARD)
@@ -113,6 +120,35 @@ test "quitting asks about each document, again after an edit, and Cancel stops i
         reply(mut a, 0, DISCARD)
         a.quit_step()
         assert a.quit && read(one) == ""
+    }
+}
+
+/// No alert can be shown.
+layer Desk.Broken: mac.Desk {
+    fn bring_front(_host: u64) {}
+    fn alert(_host: u64, _token: u64, _critical: bool, _title: str, _detail: str, _buttons: str) -> bool { false }
+}
+
+test "quitting stops when it can't ask" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Broken } {
+        let a = App {}
+        a.add(core.Document.new(), File {})
+        a.wins[0].text("x", 0)
+        a.quitting = true
+        a.quit_step()
+        assert !a.quit && !a.quitting && a.wins.len() == 1
+    }
+}
+
+test "quitting waits for a question that is already up" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Silent } {
+        let a = App {}
+        for _ in 0..2 { a.add(core.Document.new(), File {}) }
+        for ix in 0..2 { a.wins[ix].text("x", 0) }
+        a.close(1, .Close)
+        a.quitting = true
+        a.quit_step()
+        assert a.wins[0].prompt is .None && a.wins[1].prompt is .Some(_)
     }
 }
 
