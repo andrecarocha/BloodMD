@@ -41,6 +41,20 @@ static void push_event(uint32_t kind, uint64_t a, uint64_t b, NSData *text) {
              atStart:NO];
 }
 
+// What a menu item does while an open or save panel is up: the editing shortcuts work in the panel's
+// own fields, and the rest do nothing.
+static SEL panel_action(NSMenuItem *item) {
+    NSString *key = item.keyEquivalent;
+    bool shift = item.keyEquivalentModifierMask & NSEventModifierFlagShift;
+    if ([key isEqualToString:@"z"]) return shift ? @selector(redo:) : @selector(undo:);
+    if (shift) return NULL;
+    return [key isEqualToString:@"x"] ? @selector(cut:)
+        : [key isEqualToString:@"c"]  ? @selector(copy:)
+        : [key isEqualToString:@"v"]  ? @selector(paste:)
+        : [key isEqualToString:@"a"]  ? @selector(selectAll:)
+                                      : NULL;
+}
+
 @interface BmdTarget : NSObject <NSMenuItemValidation>
 @end
 @implementation BmdTarget {
@@ -48,18 +62,9 @@ static void push_event(uint32_t kind, uint64_t a, uint64_t b, NSData *text) {
     NSSet<NSNumber *> *disabled;
 }
 - (void)command:(NSMenuItem *)item {
-    // An open or save panel gets the editing shortcuts for its own fields. The rest
-    // do nothing.
     if (NSApp.modalWindow) {
-        NSString *key = item.keyEquivalent;
-        bool shift = item.keyEquivalentModifierMask & NSEventModifierFlagShift;
-        SEL edit = [key isEqualToString:@"x"] && !shift ? @selector(cut:)
-            : [key isEqualToString:@"c"]                ? @selector(copy:)
-            : [key isEqualToString:@"v"]                ? @selector(paste:)
-            : [key isEqualToString:@"a"]                ? @selector(selectAll:)
-            : [key isEqualToString:@"z"]                ? (shift ? @selector(redo:) : @selector(undo:))
-                                                        : NULL;
-        if (edit) [NSApp sendAction:edit to:nil from:item];
+        SEL action = panel_action(item);
+        if (action) [NSApp sendAction:action to:nil from:item];
         return;
     }
     // Typed text reaches the app through ui's own queue, so a shortcut goes there too or it would run
@@ -73,6 +78,7 @@ static void push_event(uint32_t kind, uint64_t a, uint64_t b, NSData *text) {
     push_event(EV_COMMAND, (uint64_t)item.tag, 0, nil);
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (NSApp.modalWindow) return panel_action(item) != NULL;
     return ![disabled containsObject:@(item.tag)];
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)ctx {

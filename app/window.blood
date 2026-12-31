@@ -31,10 +31,8 @@ pub enum Ask {
     Snapshot
     /// Count the words of a large document.
     Count
-    /// Typed text, a key or a command that came while other work was waiting.
-    Type(str)
-    Press(ui.KeyIn, ui.Mods)
-    Run(Command)
+    /// Input that came while other work was waiting.
+    Input(Msg)
     /// The Dock icon was clicked.
     Reopen
     /// Open the file at this path.

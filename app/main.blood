@@ -1,6 +1,7 @@
 /// The app: its windows, the event loop, and everything that touches AppKit or the disk.
 namespace bloodmd
 
+@derive(Eq)
 pub enum Msg {
     /// The macOS shim has events waiting.
     Native
@@ -8,6 +9,8 @@ pub enum Msg {
     CloseAsked(u64)
     QuitAsked
     Tick(u64)
+    /// A command, for the front window if it names none.
+    Run(u64, Command)
     Text(u64, str)
     Compose(u64, str, u64)
     Key(u64, ui.KeyIn, ui.Mods)
@@ -51,7 +54,7 @@ layer Measure.Live(host: u64): Measure needs { ui.WindowHost } {
     }
 }
 
-priv fn App.find(a: App, id: u64) -> Option<u64> {
+pub fn App.find(a: App, id: u64) -> Option<u64> {
     for i in 0..a.wins.len() { if a.wins[i].id == id { return .Some(i) } }
     .None
 }
@@ -153,7 +156,7 @@ priv fn desktop_reason(e: ui.desktop.Error) -> str {
 }
 
 priv fn App.open_panel(mut a: App) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
-    // Only Finder's files at launch take the untouched window's place.
+    // Only a file opened from Finder or the Dock takes the untouched window's place.
     a.launch = 0
     let options = ui.desktop.OpenFileOptions { prompt: .Some("Open"), allows_multiple: true }
     try {
@@ -298,85 +301,97 @@ pub fn App.answer(mut a: App, token: u64, button: u64) needs { mac.Desk, std.sys
 
 // Events
 
-/// Runs a command. Returns the work it leaves for the loop, if any.
-priv fn App.command(mut a: App, c: Command, now: u64) -> Option<(u64, Ask)> {
+/// Runs a command on window `id`, or on the front one if that is gone. Returns the work it leaves for
+/// the loop.
+priv fn App.command(mut a: App, id: u64, c: Command, now: u64) -> Option<(u64, Ask)> {
     match c {
         .New | .Open | .Help => .Some((0, .App(c)))
         .Quit => { a.quitting = true; .None }
         _ => {
-            let .Some(ix) = a.front_ix() else { return .None }
-            let id = a.wins[ix].id
-            match a.wins[ix].command(c, now) { .Some(ask) => .Some((id, ask)), .None => .None }
+            let own = a.find(id)
+            let .Some(ix) = (if own is .Some(_) { own } else { a.front_ix() }) else { return .None }
+            match a.wins[ix].command(c, now) { .Some(ask) => .Some((a.wins[ix].id, ask)), .None => .None }
         }
     }
 }
 
-/// Handles typing, a key or a command, after whatever is still to do. A paste waits for the loop, and
-/// what was typed after it must land after it.
-pub fn App.input(mut a: App, id: u64, move ask: Ask, now: u64) {
+/// Handles a key, a click or a command, after whatever is still to do. A paste waits for the loop, and
+/// what the user did after it must happen after it.
+pub fn App.input(mut a: App, id: u64, move m: Msg, now: u64) needs { Measure } {
     if a.todo.is_empty() {
-        if a.perform(id, ask, now) is .Some(rest) { a.todo.push(rest) }
+        if a.act(id, m, now) is .Some(rest) { a.todo.push(rest) }
     } else {
-        a.todo.push((id, ask))
+        a.todo.push((id, .Input(m)))
     }
 }
 
-/// Does the part of the work that needs neither AppKit nor the disk, and returns the rest.
-priv fn App.perform(mut a: App, id: u64, move ask: Ask, now: u64) -> Option<(u64, Ask)> {
+/// Handles waiting input. Any other work is the loop's, so it comes back.
+pub fn App.perform(mut a: App, id: u64, move ask: Ask, now: u64) -> Option<(u64, Ask)> needs { Measure } {
     match move ask {
-        .Run(c) => return a.command(c, now)
-        .Type(t) => if a.find(id) is .Some(ix) { a.wins[ix].text(t, now) }
-        .Press(k, mods) => if a.find(id) is .Some(ix) { a.wins[ix].key(k, mods, now) }
-        other => return .Some((id, other))
+        .Input(m) => a.act(id, m, now)
+        other => .Some((id, other))
     }
-    .None
+}
+
+/// Does what input asks for and lays the window out again, since the next input may depend on what is
+/// drawn. Returns the work it leaves for the loop.
+priv fn App.act(mut a: App, id: u64, move m: Msg, now: u64) -> Option<(u64, Ask)> needs { Measure } {
+    let rest: Option<(u64, Ask)> = .None
+    if m is .Run(_, c) {
+        rest = a.command(id, c, now)
+    } else if a.find(id) is .Some(ix) {
+        match move m {
+            .Text(_, t) => a.wins[ix].text(t, now)
+            .Compose(_, t, caret) => a.wins[ix].compose(t, caret, now)
+            .Key(_, k, mods) => a.wins[ix].key(k, mods, now)
+            .Down(_, x, y, clicks, shift) => a.wins[ix].mouse_down(x, y, clicks, shift, now)
+            .Move(_, x, y) => a.wins[ix].mouse_move(x, y, now)
+            .Leave(_) => a.wins[ix].hover = .None
+            .Up(_, x, y) => a.wins[ix].mouse_up(x, y, now)
+            .Wheel(_, x, y, dy) => a.wins[ix].wheel(x, y, dy)
+            _ => {}
+        }
+    }
+    for ix in 0..a.wins.len() { if a.wins[ix].id == id || id == 0 { a.lay(ix, now) } }
+    rest
 }
 
 priv fn App.update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>, now: u64) needs { Measure, mac.Sys } {
-    let id: u64 = match m {
-        .Change(id, _) | .CloseAsked(id) | .Tick(id) | .Text(id, _) | .Compose(id, _, _) | .Key(id, _, _)
-            | .Down(id, _, _, _, _) | .Move(id, _, _) | .Leave(id) | .Up(id, _, _) | .Wheel(id, _, _, _) => id
-        .Native => {
-            a.drain(now)
-            for ix in 0..a.wins.len() { a.lay(ix, now) }
-            return
-        }
-        .QuitAsked => { a.quitting = true; return }
-    }
-    let .Some(ix) = a.find(id) else { return }
     match move m {
-        .Change(_, info) => {
+        .Native => a.drain(now)
+        .QuitAsked => a.quitting = true
+        .CloseAsked(id) => a.todo.push((id, .Close))
+        .Change(id, info) => if a.find(id) is .Some(ix) {
             a.wins[ix].w = info.w
             a.wins[ix].h = info.h
             a.wins[ix].key = info.focused
             if info.focused { a.front = id }
             a.wins[ix].sync_keyboard(now)
             c.focus(ui.key("root"))
+            a.lay(ix, now)
         }
-        .CloseAsked(_) => a.todo.push((id, .Close))
-        .Tick(_) => {
+        .Tick(id) => if a.find(id) is .Some(ix) {
             a.wins[ix].editor.blink(now)
             if a.wins[ix].count_at != 0 && now >= a.wins[ix].count_at { a.todo.push((id, .Count)) }
             if a.wins[ix].take_snapshot(now) { a.todo.push((id, .Snapshot)) }
-            return
         }
-        .Text(_, t) => if mac.command_in(t) is .Some(c) {
-            if Command.from_id(c) is .Some(c) { a.input(id, .Run(c), now) }
-        } else { a.input(id, .Type(t), now) }
-        .Compose(_, t, caret) => a.wins[ix].compose(t, caret, now)
-        .Key(_, k, mods) => a.input(id, .Press(k, mods), now)
-        .Down(_, x, y, clicks, shift) => a.wins[ix].mouse_down(x, y, clicks, shift, now)
-        .Move(_, x, y) => a.wins[ix].mouse_move(x, y, now)
-        .Leave(_) => a.wins[ix].hover = .None
-        .Up(_, x, y) => a.wins[ix].mouse_up(x, y, now)
-        .Wheel(_, x, y, dy) => a.wins[ix].wheel(x, y, dy)
-        .Native | .QuitAsked => {}
+        .Text(id, t) => match mac.command_in(t) {
+            .Some(n) => if Command.from_id(n) is .Some(c) { a.input(id, .Run(id, c), now) }
+            .None => a.input(id, .Text(id, t), now)
+        }
+        .Compose(id, t, caret) => a.input(id, .Compose(id, t, caret), now)
+        .Key(id, k, mods) => a.input(id, .Key(id, k, mods), now)
+        .Down(id, x, y, clicks, shift) => a.input(id, .Down(id, x, y, clicks, shift), now)
+        .Move(id, x, y) => a.input(id, .Move(id, x, y), now)
+        .Leave(id) => a.input(id, .Leave(id), now)
+        .Up(id, x, y) => a.input(id, .Up(id, x, y), now)
+        .Wheel(id, x, y, dy) => a.input(id, .Wheel(id, x, y, dy), now)
+        .Run(id, c) => a.input(id, .Run(id, c), now)
     }
-    a.lay(ix, now)
 }
 
 /// Brings window `ix`'s layout and word count up to its state.
-priv fn App.lay(mut a: App, ix: u64, now: u64) needs { Measure } {
+pub fn App.lay(mut a: App, ix: u64, now: u64) needs { Measure } {
     if a.wins[ix].host == 0 { return }
     a.wins[ix].layout()
     a.wins[ix].count_words(now)
@@ -384,10 +399,10 @@ priv fn App.lay(mut a: App, ix: u64, now: u64) needs { Measure } {
 }
 
 /// Takes the shim's waiting events.
-priv fn App.drain(mut a: App, now: u64) needs { mac.Sys } {
+priv fn App.drain(mut a: App, now: u64) needs { Measure, mac.Sys } {
     while mac.next_event() is .Some(e) {
         match move e {
-            .Command(id) => if Command.from_id(id) is .Some(c) { a.input(0, .Run(c), now) }
+            .Command(id) => if Command.from_id(id) is .Some(c) { a.input(0, .Run(0, c), now) }
             .Open(path) => a.todo.push((0, .Open(path)))
             .Appearance => a.dark = mac.Sys.is_dark()
             .Answer { token, button } => a.todo.push((0, .Answer(token, button)))
@@ -499,7 +514,7 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
             if a.find(c.win) is .Some(ix) { a.wins[ix].take_count(c) }
             redo = true
         }
-        if a.wins.is_empty() { a.drain(now) }
+        if a.wins.is_empty() { provide { Measure.Live(0) } { a.drain(now) } }
         let focus = a.focus()
         if focus != shown_focus {
             shown_focus = focus
@@ -509,13 +524,19 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
             now = ui.WindowHost.now_ns()
             let (id, ask) = a.todo.try_remove(0).unwrap_or((0, .None))
             redo = redo || !(ask is .Snapshot | .Count)
-            let .Some((id, ask)) = a.perform(id, ask, now) else { continue }
+            let rest: Option<(u64, Ask)> = .None
+            provide { Measure.Live(a.any_host()) } { rest = a.perform(id, ask, now) }
+            let .Some((id, ask)) = rest else { continue }
             match move ask {
                 .Copy(text) => { let _ = r.with_window(id) { mut w => let _ = w.clipboard_write(text) } }
                 .Paste => {
                     let text: Option<str> = .None
                     let _ = r.with_window(id) { mut w => text = w.clipboard_read() }
-                    if text is .Some(t) { if a.find(id) is .Some(ix) { a.wins[ix].paste(t, now) } }
+                    if text is .Some(t) { if a.find(id) is .Some(ix) {
+                        a.wins[ix].paste(t, now)
+                        // Input still waiting may depend on what is drawn.
+                        provide { Measure.Live(a.any_host()) } { a.lay(ix, now) }
+                    } }
                 }
                 .Save => if a.find(id) is .Some(ix) { a.save(ix, false, .Stay) }
                 .SaveAs => if a.find(id) is .Some(ix) { a.save(ix, true, .Stay) }
@@ -539,7 +560,7 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
                     _ => {}
                 }
                 .Reopen => if a.front_ix() is .Some(ix) { mac.Desk.bring_front(a.wins[ix].host) } else { a.add(core.Document.new(), File {}) }
-                .None | .Run(_) | .Type(_) | .Press(_, _) => {}
+                .None | .Input(_) => {}
             }
         }
         if ready { if notice.take() is .Some(n) { a.tell(false, n.title, n.detail) } }

@@ -19,3 +19,9 @@ test "only New, Open, Quit and Help work without a window" {
     let off = idle_commands(.Nowhere)
     assert [c for c in COMMANDS if !off.contains(c.id())] == [Command.New, .Open, .Quit, .Help]
 }
+
+test "a shortcut's text gives its command, and typed text gives none" {
+    assert mac.command_in("\u{FDD0}12") == .Some(12)
+    assert mac.command_in("12") is .None && mac.command_in("é") is .None && mac.command_in("") is .None
+    assert mac.command_in("\u{FDD0}") is .None && mac.command_in("\u{FDD0}x") is .None
+}

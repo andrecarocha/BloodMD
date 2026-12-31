@@ -117,12 +117,68 @@ test "opening a file twice shows one window, and a path with no file makes one" 
     }
 }
 
-test "what is typed after a paste waits for it" {
+/// An app with a window on each of `texts`, with the last one in front.
+priv fn windows(texts: Vec<str>) -> App needs { Measure } {
     let a = App {}
-    a.add(core.Document.new(), File {})
-    a.input(1, .Run(.Paste), 0)
-    a.input(1, .Type("y"), 0)
-    a.input(1, .Run(.SelectAll), 0)
-    assert a.todo == [(1, Ask.Paste), (1, .Type("y")), (1, .Run(.SelectAll))]
-    assert a.wins[0].editor.doc.text() == ""
+    for t in texts { a.add(core.Document.from_text(t), File {}) }
+    for ix in 0..a.wins.len() {
+        a.wins[ix].host = 1
+        a.wins[ix].layout()
+        a.front = a.wins[ix].id
+    }
+    a
+}
+
+/// Does what the loop does with waiting work, with `clip` on the clipboard.
+priv fn work(mut a: App, clip: str) needs { Measure } {
+    while a.todo.try_remove(0) is .Some((id, ask)) {
+        let .Some((id, ask)) = a.perform(id, ask, 0) else { continue }
+        if ask is .Paste { if a.find(id) is .Some(ix) {
+            a.wins[ix].paste(clip, 0)
+            a.lay(ix, 0)
+        } }
+    }
+}
+
+test "input after a paste waits for it" {
+    provide { Measure.Fixed } {
+        let a = windows([""])
+        a.input(1, .Run(1, .Paste), 0)
+        a.input(1, .Text(1, "y"), 0)
+        a.input(1, .Compose(1, "z", 1), 0)
+        a.input(1, .Down(1, 400.0, 400.0, 1, false), 0)
+        assert a.todo.len() == 4 && a.wins[0].editor.doc.text() == "" && a.wins[0].editor.marked is .None
+        work(mut a, "one ")
+        assert a.wins[0].editor.doc.text().starts_with("one y")
+    }
+}
+
+test "a key that waited for a paste moves through the pasted lines" {
+    provide { Measure.Fixed } {
+        let a = windows(["old"])
+        a.input(1, .Run(1, .SelectAll), 0)
+        a.input(1, .Run(1, .Paste), 0)
+        a.input(1, .Key(1, .Up, ui.Mods {}), 0)
+        a.input(1, .Text(1, "x"), 0)
+        work(mut a, "ééé\né")
+        assert a.wins[0].editor.doc.text() == "éxéé\né"
+        // Each key sees what the one before it drew.
+        a.input(1, .Run(1, .Paste), 0)
+        a.input(1, .Key(1, .Enter, ui.Mods {}), 0)
+        a.input(1, .Key(1, .Enter, ui.Mods {}), 0)
+        a.input(1, .Key(1, .Up, ui.Mods {}), 0)
+        a.input(1, .Text(1, "y"), 0)
+        work(mut a, "1")
+        assert a.wins[0].editor.doc.text() == "éx1\ny\néé\né"
+    }
+}
+
+test "a shortcut acts on the window it was pressed in, and a menu on the front one" {
+    provide { Measure.Fixed } {
+        let a = windows(["one", "two"])
+        a.input(1, .Run(1, .SelectAll), 0)
+        assert a.wins[0].editor.doc.selected_text() == "one" && a.wins[1].editor.doc.selected_text() == ""
+        a.input(0, .Run(0, .SelectAll), 0)
+        assert a.wins[1].editor.doc.selected_text() == "two"
+    }
 }
