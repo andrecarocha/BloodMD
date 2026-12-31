@@ -1,0 +1,84 @@
+words 30 minutes 1
+span 0..33 plain
+span 33..35 strong,syntax
+span 35..36 strong
+span 36..38 strong,syntax
+span 38..198 plain
+span 198..199 quote,syntax
+span 199..211 quote
+block 0..6
+block 7..51
+block 52..58
+block 59..111
+block 111..113
+block 114..138
+block 139..151
+block 152..174
+block 175..180
+block 180..198
+block 198..211
+table 7..51 none center
+  cell head 0 8..11 "a" 1:plain
+  cell head 1 12..15 "b" 1:plain
+  cell 0 0 28..31 "1" 1:plain
+  cell 0 1 32..39 "2" 1:strong
+  cell 1 0 42..45 "3" 1:plain
+  cell 1 1 46..49 "4" 1:plain
+table 59..111 left center right
+  cell head 0 60..63 "a" 1:plain
+  cell head 1 64..67 "b" 1:plain
+  cell head 2 68..71 "c" 1:plain
+  cell 0 0 88..91 "1" 1:plain
+  cell 0 1 93..93 ""
+  cell 0 2 93..93 ""
+  cell 1 0 94..97 "1" 1:plain
+  cell 1 1 98..101 "2" 1:plain
+  cell 1 2 102..105 "3" 1:plain
+table 114..138 none none
+  cell head 0 114..116 "a" 1:plain
+  cell head 1 117..119 "b" 1:plain
+  cell 0 0 126..128 "c" 1:plain
+  cell 0 1 129..131 "d" 1:plain
+  cell 1 0 132..137 "plain" 5:plain
+  cell 1 1 138..138 ""
+table 139..151 none
+  cell head 0 140..143 "h" 1:plain
+table 180..198 none
+  cell head 0 181..184 "x" 1:plain
+  cell 0 0 193..196 "y" 1:plain
+line 0 0..5 source active 0..1
+line 1 6..6 source active 1..2 selected 0..1
+line 2 7..16 table 0 head active 2..6 selected 1..2
+line 3 17..26 table 0 delimiter active 2..6 selected 2..6
+line 4 27..40 table 0 row 0 active 2..6 selected 2..6
+line 5 41..50 table 0 row 1 active 2..6 selected 2..6
+line 6 51..51 source active 6..7 selected 2..6
+line 7 52..57 source active 7..8 selected 6..7
+line 8 58..58 source active 8..9 selected 7..8
+line 9 59..72 table 1 head active 9..13 selected 8..9
+line 10 73..86 table 1 delimiter active 9..13 selected 9..13
+line 11 87..92 table 1 row 0 active 9..13 selected 9..13
+line 12 93..110 table 1 row 1 active 9..13 selected 9..13
+line 13 111..112 source active 13..14 selected 9..13
+line 14 113..113 source active 14..15 selected 13..14
+line 15 114..119 table 2 head active 15..19 selected 14..15
+line 16 120..125 table 2 delimiter active 15..19 selected 15..19
+line 17 126..131 table 2 row 0 active 15..19 selected 15..19
+line 18 132..137 table 2 row 1 active 15..19 selected 15..19
+line 19 138..138 source active 19..20 selected 15..19
+line 20 139..144 table 3 head active 20..22 selected 19..20
+line 21 145..150 table 3 delimiter active 20..22 selected 20..22
+line 22 151..151 source active 22..23 selected 20..22
+line 23 152..163 source active 23..25 selected 22..23
+line 24 164..173 source active 23..25 selected 23..25
+line 25 174..174 source active 25..26 selected 23..25
+line 26 175..179 source active 26..27 selected 25..26
+line 27 180..185 table 4 head active 27..30 selected 26..27
+line 28 186..191 table 4 delimiter active 27..30 selected 27..30
+line 29 192..197 table 4 row 0 active 27..30 selected 27..30
+line 30 198..210 text active 30..31 selected 27..30
+  replace 0..2 ""
+  shown "quote ends"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12
+line 31 211..211 source active 31..32 selected 30..31

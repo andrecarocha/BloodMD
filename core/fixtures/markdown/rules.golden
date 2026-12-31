@@ -1,0 +1,122 @@
+words 3 minutes 1
+span 0..4 syntax
+span 4..5 plain
+span 5..9 syntax
+span 9..10 plain
+span 10..16 syntax
+span 16..17 plain
+span 17..23 syntax
+span 23..27 plain
+span 27..31 syntax
+span 31..36 plain
+span 36..40 code_block
+span 40..45 plain
+span 45..54 syntax
+span 54..60 plain
+span 60..64 syntax
+span 64..70 plain
+span 70..71 quote,syntax
+span 71..72 quote
+span 72..76 quote,syntax
+span 76..77 plain
+span 77..78 list_marker
+span 78..79 plain
+span 79..83 syntax
+span 83..84 list_marker
+span 84..87 plain
+span 87..91 syntax
+block 0..4
+block 5..9
+block 10..16
+block 17..23
+block 27..31
+block 36..40
+block 41..44
+block 45..54
+block 55..60
+block 60..64
+block 64..69
+block 70..76
+block 77..87
+block 87..91
+rule 0
+rule 5
+rule 10
+rule 17
+rule 27
+rule 45
+rule 60
+rule 72
+rule 79
+rule 87
+line 0 0..3 rule active 0..1
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 1 4..4 source active 1..2 selected 0..1
+line 2 5..8 rule active 2..3 selected 1..2
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 3 9..9 source active 3..4 selected 2..3
+line 4 10..15 rule active 4..5 selected 3..4
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 5 16..16 source active 5..6 selected 4..5
+line 6 17..22 rule active 6..7 selected 5..6
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 7 23..23 source active 7..8 selected 6..7
+line 8 24..30 rule active 8..9 selected 7..8
+  replace 3..6 ""
+  shown "   "
+  to_display 0 1 2 3 3 3 3
+  to_buffer 0 1 2 3
+line 9 31..31 source active 9..10 selected 8..9
+line 10 32..39 source active 10..11 selected 9..10
+line 11 40..40 source active 11..12 selected 10..11
+line 12 41..43 source active 12..13 selected 11..12
+line 13 44..44 source active 13..14 selected 12..13
+line 14 45..53 rule active 14..15 selected 13..14
+  replace 0..8 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0
+  to_buffer 8
+line 15 54..54 source active 15..16 selected 14..15
+line 16 55..59 source active 16..17 selected 15..16
+line 17 60..63 rule active 17..18 selected 16..17
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 18 64..68 source active 18..19 selected 17..18
+line 19 69..69 source active 19..20 selected 18..19
+line 20 70..75 rule active 20..21 selected 19..20
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 21 76..76 source active 21..22 selected 20..21
+line 22 77..82 text active 22..24 selected 21..22
+  replace 0..1 "•"
+  replace 2..5 ""
+  shown "• "
+  to_display 0 3 4 4 4 4
+  to_buffer 0 1 1 1 2
+line 23 83..86 text active 22..24 selected 22..24
+  replace 0..1 "•"
+  shown "• a"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 24 87..90 rule active 24..25 selected 22..24
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 25 91..91 source active 25..26 selected 24..25

@@ -1,0 +1,23 @@
+words 2 minutes 1
+span 0..4 syntax
+span 4..5 plain
+span 5..14 h2
+span 14..18 h2,syntax
+block 0..4
+block 5..18
+rule 0
+collapsed 14
+heading 2 5 "title: x"
+line 0 0..3 rule active 0..1
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 1 4..4 source active 1..2 selected 0..1
+line 2 5..13 source active 2..4 selected 1..2 heading 0
+line 3 14..17 collapsed active 2..4 selected 2..4 heading 0
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 4 18..18 source active 4..5 selected 2..4 heading 0

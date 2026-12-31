@@ -1,0 +1,17 @@
+[package]
+name = "bloodmd-oracle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Prints Tern's Markdown analysis as text, to check the Blood port against"
+
+[dependencies]
+tern_core = { git = "https://github.com/andrecarocha/tern", rev = "cadd3a8" }
+
+# Pinned to Tern's own lock file: these decide the output.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+ropey = "=1.6.1"
+unicase = "=2.10.0"
+unicode-segmentation = "=1.13.3"
+
+[workspace]

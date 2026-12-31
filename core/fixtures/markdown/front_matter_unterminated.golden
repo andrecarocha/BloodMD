@@ -1,0 +1,13 @@
+words 2 minutes 1
+span 0..4 syntax
+span 4..13 plain
+block 0..4
+block 4..13
+rule 0
+line 0 0..3 rule active 0..1
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 1 4..12 source active 1..2 selected 0..1
+line 2 13..13 source active 2..3 selected 1..2

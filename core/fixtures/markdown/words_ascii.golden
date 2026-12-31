@@ -1,0 +1,5 @@
+words 25 minutes 1
+span 0..109 plain
+block 0..109
+line 0 0..108 source active 0..1
+line 1 109..109 source active 1..2 selected 0..1

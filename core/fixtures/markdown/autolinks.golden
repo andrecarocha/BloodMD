@@ -1,0 +1,48 @@
+words 23 minutes 1
+span 0..1 link,syntax
+span 1..12 link
+span 12..13 link,syntax
+span 13..14 plain
+span 14..15 link,syntax
+span 15..21 link
+span 21..22 link,syntax
+span 22..29 plain
+span 29..30 link,syntax
+span 30..34 link
+span 34..35 link,syntax
+span 35..36 plain
+span 36..37 link,syntax
+span 37..49 link
+span 49..50 link,syntax
+span 50..51 plain
+span 51..63 html
+span 63..126 plain
+span 126..127 quote,syntax
+span 127..128 quote
+span 128..129 link,quote,syntax
+span 129..138 link,quote
+span 138..139 link,quote,syntax
+span 139..145 quote
+block 0..126
+block 126..145
+line 0 0..72 text active 0..3
+  replace 0..1 ""
+  replace 12..13 ""
+  replace 14..15 ""
+  replace 21..22 ""
+  replace 29..30 ""
+  replace 34..35 ""
+  replace 36..37 ""
+  replace 49..50 ""
+  shown "https://x.y me@x.y <a:b> ab:c mailto:x@y.z <not a link> <x@-y.z>"
+  to_display 0 0 1 2 3 4 5 6 7 8 9 10 11 11 12 12 13 14 15 16 17 18 18 19 20 21 22 23 24 25 25 26 27 28 29 29 30 30 31 32 33 34 35 36 37 38 39 40 41 42 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64
+  to_buffer 1 2 3 4 5 6 7 8 9 10 11 12 14 16 17 18 19 20 21 23 24 25 26 27 28 29 31 32 33 34 36 38 39 40 41 42 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72
+line 1 73..104 source active 0..3 selected 0..3
+line 2 105..125 source active 0..3 selected 0..3
+line 3 126..144 text active 3..4 selected 0..3
+  replace 0..3 ""
+  replace 12..13 ""
+  shown "https://q next"
+  to_display 0 0 0 0 1 2 3 4 5 6 7 8 9 9 10 11 12 13 14
+  to_buffer 3 4 5 6 7 8 9 10 11 12 14 15 16 17 18
+line 4 145..145 source active 4..5 selected 3..4

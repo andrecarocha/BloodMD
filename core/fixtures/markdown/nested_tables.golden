@@ -1,0 +1,62 @@
+words 14 minutes 1
+span 0..1 quote,syntax
+span 1..8 quote
+span 8..9 quote,syntax
+span 9..16 quote
+span 16..17 quote,syntax
+span 17..24 quote
+span 24..25 plain
+span 25..26 list_marker
+span 26..49 plain
+span 49..50 list_marker
+span 50..54 plain
+span 54..55 quote,syntax
+span 55..62 quote
+span 62..63 quote,syntax
+span 63..68 quote
+span 68..69 quote,syntax
+span 69..76 quote
+span 76..86 plain
+span 86..88 list_marker
+span 88..110 plain
+block 0..24
+block 25..54
+block 54..76
+block 76..85
+block 86..110
+table 2..24 none
+  cell head 0 3..6 "a" 1:plain
+  cell 0 0 19..22 "1" 1:plain
+table 27..49 none
+  cell head 0 28..31 "b" 1:plain
+  cell 0 0 44..47 "2" 1:plain
+table 56..76 none none
+  cell head 0 56..58 "a" 1:plain
+  cell head 1 59..61 "b" 1:plain
+  cell 0 0 70..72 "1" 1:plain
+  cell 0 1 73..75 "2" 1:plain
+table 95..110 none
+  cell head 0 96..99 "d" 1:plain
+line 0 0..7 table 0 head active 0..3
+line 1 8..15 table 0 delimiter active 0..3 selected 0..3
+line 2 16..23 table 0 row 0 active 0..3 selected 0..3
+line 3 24..24 source active 3..4 selected 0..3
+line 4 25..32 table 1 head active 4..9 selected 3..4
+line 5 33..40 table 1 delimiter active 4..9 selected 4..9
+line 6 41..48 table 1 row 0 active 4..9 selected 4..9
+line 7 49..52 text active 4..9 selected 4..9
+  replace 0..1 "•"
+  shown "• c"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 8 53..53 source active 4..9 selected 4..9
+line 9 54..61 table 2 head active 9..12 selected 4..9
+line 10 62..67 table 2 delimiter active 9..12 selected 9..12
+line 11 68..75 table 2 row 0 active 9..12 selected 9..12
+line 12 76..84 source active 12..13 selected 9..12
+line 13 85..85 source active 13..14 selected 12..13
+line 14 86..90 source active 14..18 selected 13..14
+line 15 91..91 source active 14..18 selected 14..18
+line 16 92..100 table 3 head active 14..18 selected 14..18
+line 17 101..109 table 3 delimiter active 14..18 selected 14..18
+line 18 110..110 source active 18..19 selected 14..18

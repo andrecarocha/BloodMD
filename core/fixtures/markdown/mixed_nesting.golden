@@ -1,0 +1,137 @@
+words 14 minutes 1
+span 0..1 quote,syntax
+span 1..2 quote
+span 2..3 quote,list_marker
+span 3..4 quote
+span 4..6 quote,list_marker
+span 6..7 quote
+span 7..8 quote,syntax
+span 8..9 quote
+span 9..11 h1,quote,syntax
+span 11..13 h1,quote
+span 13..14 quote,syntax
+span 14..17 quote
+span 17..19 quote,list_marker
+span 19..20 quote
+span 20..25 code_block,quote,syntax
+span 25..33 code_block,quote
+span 33..43 code_block,quote,syntax
+span 43..44 quote
+span 44..45 quote,syntax
+span 45..46 quote
+span 46..47 quote,syntax
+span 47..48 quote
+span 48..52 quote,syntax
+span 52..53 plain
+span 53..55 list_marker
+span 55..56 plain
+span 56..57 list_marker
+span 57..58 plain
+span 58..59 quote,syntax
+span 59..67 quote
+span 67..68 quote,syntax
+span 68..78 quote
+span 78..81 plain
+span 81..82 list_marker
+span 82..86 plain
+span 86..87 list_marker
+span 87..93 plain
+span 93..94 quote,syntax
+span 94..97 quote
+span 97..100 plain
+span 100..104 code_block,syntax
+span 104..108 code_block
+span 108..113 code_block,syntax
+span 113..139 plain
+block 0..52
+block 53..86
+block 86..139
+rule 48
+collapsed 20
+collapsed 33
+collapsed 100
+collapsed 108
+heading 1 9 "h"
+table 117..139 none
+  cell head 0 118..121 "t" 1:plain
+  cell 0 0 134..137 "u" 1:plain
+line 0 0..12 text active 0..6
+  replace 0..2 ""
+  replace 2..3 "•"
+  replace 7..11 ""
+  shown "• 1. h"
+  to_display 0 0 0 3 4 5 6 7 7 7 7 7 8
+  to_buffer 2 3 3 3 4 5 6 7 12
+line 1 13..23 text active 0..6 selected 0..6 heading 0
+  replace 0..2 ""
+  replace 7..10 ""
+  shown "  2. "
+  to_display 0 0 0 1 2 3 4 5 5 5 5
+  to_buffer 2 3 4 5 6 7
+line 2 24..32 text active 0..6 selected 0..6 heading 0
+  replace 0..2 ""
+  shown "     x"
+  to_display 0 0 0 1 2 3 4 5 6
+  to_buffer 2 3 4 5 6 7 8
+line 3 33..43 collapsed active 0..6 selected 0..6 heading 0
+  replace 0..10 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0 0
+  to_buffer 10
+line 4 44..45 text active 0..6 selected 0..6 heading 0
+  replace 0..1 ""
+  shown ""
+  to_display 0 0
+  to_buffer 1
+line 5 46..51 rule active 0..6 selected 0..6 heading 0
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 6 52..52 source active 6..7 selected 0..6 heading 0
+line 7 53..61 text active 7..12 selected 6..7 heading 0
+  replace 3..4 "•"
+  replace 5..7 ""
+  shown "1. • a"
+  to_display 0 1 2 3 6 7 7 7 8
+  to_buffer 0 1 2 3 4 4 4 5 8
+line 8 62..70 text active 7..12 selected 7..12 heading 0
+  replace 5..7 ""
+  shown "     b"
+  to_display 0 1 2 3 4 5 5 5 6
+  to_buffer 0 1 2 3 4 5 8
+line 9 71..77 source active 7..12 selected 7..12 heading 0
+line 10 78..84 text active 7..12 selected 7..12 heading 0
+  replace 3..4 "•"
+  shown "   • d"
+  to_display 0 1 2 3 6 7 8
+  to_buffer 0 1 2 3 4 4 4 5 6
+line 11 85..85 source active 7..12 selected 7..12 heading 0
+line 12 86..89 text active 12..23 selected 7..12 heading 0
+  replace 0..1 "•"
+  shown "• a"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 13 90..90 source active 12..23 selected 12..23 heading 0
+line 14 91..96 text active 12..23 selected 12..23 heading 0
+  replace 2..4 ""
+  shown "  b"
+  to_display 0 1 2 2 2 3
+  to_buffer 0 1 2 5
+line 15 97..97 source active 12..23 selected 12..23 heading 0
+line 16 98..103 collapsed active 12..23 selected 12..23 heading 0
+  replace 2..5 ""
+  shown "  "
+  to_display 0 1 2 2 2 2
+  to_buffer 0 1 2
+line 17 104..107 source active 12..23 selected 12..23 heading 0
+line 18 108..113 collapsed active 12..23 selected 12..23 heading 0
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 19 114..114 source active 12..23 selected 12..23 heading 0
+line 20 115..122 table 0 head active 12..23 selected 12..23 heading 0
+line 21 123..130 table 0 delimiter active 12..23 selected 12..23 heading 0
+line 22 131..138 table 0 row 0 active 12..23 selected 12..23 heading 0
+line 23 139..139 source active 23..24 selected 12..23 heading 0

@@ -1,0 +1,62 @@
+words 15 minutes 1
+span 0..1 syntax
+span 1..5 plain
+span 5..6 syntax
+span 6..9 plain
+span 9..10 syntax
+span 10..12 plain
+span 12..13 syntax
+span 13..18 plain
+span 18..19 syntax
+span 19..21 plain
+span 21..22 syntax
+span 22..24 plain
+span 24..25 syntax
+span 25..29 plain
+span 29..30 syntax
+span 30..36 plain
+span 36..37 syntax
+span 37..43 plain
+span 43..44 syntax
+span 44..46 plain
+span 46..47 syntax
+span 47..67 plain
+span 67..68 syntax
+span 68..81 plain
+span 81..82 syntax
+span 82..92 plain
+block 0..80
+block 81..92
+line 0 0..45 text active 0..5
+  replace 0..1 ""
+  replace 5..6 ""
+  replace 9..10 ""
+  replace 12..13 ""
+  replace 18..19 ""
+  replace 21..22 ""
+  replace 24..25 ""
+  replace 29..30 ""
+  replace 36..37 ""
+  replace 43..44 ""
+  shown "*lit* 1. \\ \\a [x] <b> &amp; ~~x~~ |"
+  to_display 0 0 1 2 3 4 4 5 6 7 7 8 9 9 10 11 12 13 14 14 15 16 16 17 18 18 19 20 21 22 22 23 24 25 26 27 28 28 29 30 31 32 33 34 34 35
+  to_buffer 1 2 3 4 5 7 8 9 11 12 14 15 16 17 18 20 21 23 24 26 27 28 29 31 32 33 34 35 36 38 39 40 41 42 43 45
+line 1 46..62 text active 0..5 selected 0..5
+  replace 0..1 ""
+  shown "# not a heading"
+  to_display 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
+  to_buffer 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+line 2 63..68 text active 0..5 selected 0..5
+  replace 4..5 ""
+  shown "line"
+  to_display 0 1 2 3 4 4
+  to_buffer 0 1 2 3 4
+line 3 69..73 source active 0..5 selected 0..5
+line 4 74..79 source active 0..5 selected 0..5
+line 5 80..80 source active 5..6 selected 0..5
+line 6 81..91 text active 6..7 selected 5..6
+  replace 0..1 ""
+  shown "- no list"
+  to_display 0 0 1 2 3 4 5 6 7 8 9
+  to_buffer 1 2 3 4 5 6 7 8 9 10
+line 7 92..92 source active 7..8 selected 6..7

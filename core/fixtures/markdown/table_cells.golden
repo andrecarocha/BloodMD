@@ -1,0 +1,113 @@
+words 44 minutes 1
+span 0..24 plain
+span 24..25 emphasis,syntax
+span 25..26 emphasis
+span 26..27 emphasis,syntax
+span 27..28 plain
+span 28..29 code,syntax
+span 29..30 code
+span 30..31 code,syntax
+span 31..32 plain
+span 32..34 strikethrough,syntax
+span 34..35 strikethrough
+span 35..37 strikethrough,syntax
+span 37..38 plain
+span 38..39 link,syntax
+span 39..43 link
+span 43..45 strong,link,syntax
+span 45..49 strong,link
+span 49..51 strong,link,syntax
+span 51..56 link
+span 56..70 link,url,syntax
+span 70..73 plain
+span 73..75 link,syntax
+span 75..76 link
+span 76..80 link,url,syntax
+span 80..108 plain
+span 108..111 html
+span 111..115 plain
+span 115..119 html
+span 119..126 plain
+span 126..127 syntax
+span 127..133 plain
+span 133..134 code,syntax
+span 134..138 code
+span 138..139 code,syntax
+span 139..145 plain
+span 145..146 syntax
+span 146..154 plain
+span 154..155 syntax
+span 155..159 plain
+span 159..160 syntax
+span 160..166 plain
+span 166..167 link,syntax
+span 167..168 link
+span 168..169 link,syntax
+span 169..171 link
+span 171..175 link,url,syntax
+span 175..178 plain
+span 178..179 link,syntax
+span 179..190 link
+span 190..191 link,syntax
+span 191..231 plain
+span 231..232 link,syntax
+span 232..233 link
+span 233..234 link,syntax
+span 234..235 plain
+span 235..237 link,syntax
+span 237..238 link
+span 238..239 link,syntax
+span 239..250 plain
+span 250..251 syntax
+span 251..256 plain
+span 256..263 syntax
+span 263..272 plain
+block 0..255
+block 256..263
+block 264..272
+entity 86..91 " "
+entity 92..97 " "
+entity 98..104 " "
+table 0..255 none none
+  cell head 0 1..4 "h" 1:plain
+  cell head 1 5..8 "i" 1:plain
+  cell 0 0 21..71 "a b c d the bold docs" 2:plain 1:emphasis 1:plain 1:code 1:plain 1:strikethrough 1:plain 4:link 4:strong,link 5:link
+  cell 0 1 72..81 "i" 1:link
+  cell 1 0 84..106 "x y z w" 8:plain
+  cell 1 1 107..120 "<b>html</b>" 3:html 4:plain 4:html
+  cell 2 0 123..131 "a | b" 5:plain
+  cell 2 1 132..140 "a|b" 3:code
+  cell 3 0 143..150 "| c" 3:plain
+  cell 3 1 152..152 ""
+  cell 4 0 153..157 "\\" 1:plain
+  cell 4 1 158..162 "*" 1:plain
+  cell 5 0 165..176 "t|u" 3:link
+  cell 5 1 177..192 "https://x.y" 11:link
+  cell 6 0 195..199 "*a" 2:plain
+  cell 6 1 200..204 "b*" 2:plain
+  cell 7 0 207..210 "**" 2:plain
+  cell 7 1 211..216 "x**" 3:plain
+  cell 8 0 219..229 "note[1]" 7:plain
+  cell 8 1 230..240 "r r" 1:link 1:plain 1:link
+  cell 9 0 243..245 ""
+  cell 9 1 246..253 "⌘\\" 4:plain
+line 0 0..9 table 0 head active 0..12
+line 1 10..19 table 0 delimiter active 0..12 selected 0..12
+line 2 20..82 table 0 row 0 active 0..12 selected 0..12
+line 3 83..121 table 0 row 1 active 0..12 selected 0..12
+line 4 122..141 table 0 row 2 active 0..12 selected 0..12
+line 5 142..151 table 0 row 3 active 0..12 selected 0..12
+line 6 152..163 table 0 row 4 active 0..12 selected 0..12
+line 7 164..193 table 0 row 5 active 0..12 selected 0..12
+line 8 194..205 table 0 row 6 active 0..12 selected 0..12
+line 9 206..217 table 0 row 7 active 0..12 selected 0..12
+line 10 218..241 table 0 row 8 active 0..12 selected 0..12
+line 11 242..254 table 0 row 9 active 0..12 selected 0..12
+line 12 255..255 source active 12..13 selected 0..12
+line 13 256..263 text active 13..14 selected 12..13
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 14 264..271 source active 14..15 selected 13..14
+line 15 272..272 source active 15..16 selected 14..15

@@ -1,0 +1,200 @@
+words 54 minutes 1
+span 0..2 h1,syntax
+span 2..24 h1
+span 24..31 plain
+span 31..33 strong,syntax
+span 33..37 strong
+span 37..39 strong,syntax
+span 39..41 plain
+span 41..42 emphasis,syntax
+span 42..48 emphasis
+span 48..49 emphasis,syntax
+span 49..51 plain
+span 51..52 code,syntax
+span 52..56 code
+span 56..57 code,syntax
+span 57..59 plain
+span 59..61 strikethrough,syntax
+span 61..67 strikethrough
+span 67..69 strikethrough,syntax
+span 69..76 plain
+span 76..77 link,syntax
+span 77..81 link
+span 81..103 link,url,syntax
+span 103..108 plain
+span 108..109 list_marker
+span 109..122 plain
+span 122..123 list_marker
+span 123..131 plain
+span 131..133 strong,syntax
+span 133..136 strong
+span 136..138 strong,syntax
+span 138..142 plain
+span 142..143 list_marker
+span 143..159 plain
+span 159..161 list_marker
+span 161..169 plain
+span 169..171 list_marker
+span 171..182 plain
+span 182..183 list_marker
+span 183..184 plain
+span 184..187 list_marker
+span 187..199 plain
+span 199..200 list_marker
+span 200..201 plain
+span 201..204 list_marker
+span 204..218 plain
+span 218..219 quote,syntax
+span 219..239 quote
+span 239..240 emphasis,quote,syntax
+span 240..248 emphasis,quote
+span 248..249 emphasis,quote,syntax
+span 249..251 quote
+span 251..252 quote,syntax
+span 252..273 quote
+span 273..275 plain
+span 275..280 syntax
+span 280..282 plain
+span 282..298 h2
+span 298..314 h2,syntax
+span 314..376 plain
+span 376..378 strong,syntax
+span 378..382 strong
+span 382..384 strong,syntax
+span 384..413 plain
+span 413..414 code,syntax
+span 414..418 code
+span 418..419 code,syntax
+span 419..433 plain
+span 433..442 code_block,syntax
+span 442..456 code_block
+span 456..459 code_block,syntax
+span 459..468 plain
+block 0..24
+block 26..106
+block 108..159
+block 159..182
+block 182..218
+block 218..273
+block 275..280
+block 282..314
+block 316..431
+block 433..459
+block 463..468
+rule 275
+collapsed 298
+collapsed 433
+collapsed 456
+heading 1 0 "Live preview fixture"
+heading 2 282 "Setext heading"
+table 316..431 left center right
+  cell head 0 317..323 "Left" 4:plain
+  cell head 1 324..332 "Center" 6:plain
+  cell head 2 333..340 "Right" 5:plain
+  cell 0 0 371..374 "a" 1:plain
+  cell 0 1 375..385 "bold" 4:strong
+  cell 0 2 386..389 "1" 1:plain
+  cell 1 0 393..411 "longer cell text" 16:plain
+  cell 1 1 412..420 "code" 4:code
+  cell 1 2 421..428 "12345" 5:plain
+line 0 0..22 text active 0..1 heading 0
+  replace 0..2 ""
+  shown "Live preview fixture"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22
+line 1 24..24 source active 1..2 selected 0..1 heading 0
+line 2 26..104 text active 2..3 selected 1..2 heading 0
+  replace 5..7 ""
+  replace 11..13 ""
+  replace 15..16 ""
+  replace 22..23 ""
+  replace 25..26 ""
+  replace 30..31 ""
+  replace 33..35 ""
+  replace 41..43 ""
+  replace 50..51 ""
+  replace 55..77 ""
+  shown "Some bold, italic, code, strike and a link."
+  to_display 0 1 2 3 4 5 5 5 6 7 8 9 9 9 10 11 11 12 13 14 15 16 17 17 18 19 19 20 21 22 23 23 24 25 25 25 26 27 28 29 30 31 31 31 32 33 34 35 36 37 38 38 39 40 41 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 43
+  to_buffer 0 1 2 3 4 5 8 9 10 11 14 15 17 18 19 20 21 22 24 25 27 28 29 30 32 33 36 37 38 39 40 41 44 45 46 47 48 49 50 52 53 54 55 78
+line 3 106..106 source active 3..4 selected 2..3 heading 0
+line 4 108..120 text active 4..7 selected 3..4 heading 0
+  replace 0..1 "•"
+  shown "• bullet one"
+  to_display 0 3 4 5 6 7 8 9 10 11 12 13 14
+  to_buffer 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12
+line 5 122..138 text active 4..7 selected 4..7 heading 0
+  replace 0..1 "•"
+  replace 9..11 ""
+  replace 14..16 ""
+  shown "• bullet two"
+  to_display 0 3 4 5 6 7 8 9 10 11 11 11 12 13 14 14 14
+  to_buffer 0 1 1 1 2 3 4 5 6 7 8 9 12 13 14
+line 6 140..157 text active 4..7 selected 4..7 heading 0
+  replace 2..3 "•"
+  shown "  • nested bullet"
+  to_display 0 1 2 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19
+  to_buffer 0 1 2 3 3 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
+line 7 159..167 source active 7..10 selected 4..7 heading 0
+line 8 169..178 source active 7..10 selected 7..10 heading 0
+line 9 180..180 source active 7..10 selected 7..10 heading 0
+line 10 182..197 text active 10..13 selected 7..10 heading 0
+  replace 0..2 ""
+  replace 2..5 "☐"
+  task 2..5
+  shown "☐ open task"
+  to_display 0 0 0 0 0 3 4 5 6 7 8 9 10 11 12 13
+  to_buffer 2 5 5 5 6 7 8 9 10 11 12 13 14 15
+line 11 199..214 text active 10..13 selected 10..13 heading 0
+  replace 0..2 ""
+  replace 2..5 "☑"
+  task 2..5
+  shown "☑ done task"
+  to_display 0 0 0 0 0 3 4 5 6 7 8 9 10 11 12 13
+  to_buffer 2 5 5 5 6 7 8 9 10 11 12 13 14 15
+line 12 216..216 source active 10..13 selected 10..13 heading 0
+line 13 218..249 text active 13..15 selected 10..13 heading 0
+  replace 0..2 ""
+  replace 21..22 ""
+  replace 30..31 ""
+  shown "A quoted line with emphasis"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 19 20 21 22 23 24 25 26 27 27
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 23 24 25 26 27 28 29 30
+line 14 251..271 text active 13..15 selected 13..15 heading 0
+  replace 0..2 ""
+  shown "and a second line."
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+line 15 273..273 source active 15..16 selected 13..15 heading 0
+line 16 275..278 rule active 16..17 selected 15..16 heading 0
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 17 280..280 source active 17..18 selected 16..17 heading 0
+line 18 282..296 source active 18..20 selected 17..18 heading 1
+line 19 298..312 collapsed active 18..20 selected 18..20 heading 1
+  replace 0..14 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  to_buffer 14
+line 20 314..314 source active 20..21 selected 18..20 heading 1
+line 21 316..341 table 0 head active 21..25 selected 20..21 heading 1
+line 22 343..368 table 0 delimiter active 21..25 selected 21..25 heading 1
+line 23 370..390 table 0 row 0 active 21..25 selected 21..25 heading 1
+line 24 392..429 table 0 row 1 active 21..25 selected 21..25 heading 1
+line 25 431..431 source active 25..26 selected 21..25 heading 1
+line 26 433..440 collapsed active 26..29 selected 25..29 heading 1
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 27 442..454 source active 26..29 selected 26..29 heading 1
+line 28 456..459 collapsed active 26..29 selected 26..29 heading 1
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 29 461..461 source active 29..30 selected 26..29 heading 1
+line 30 463..466 source active 30..31 selected 29..30 heading 1
+line 31 468..468 source active 31..32 selected 30..31 heading 1
