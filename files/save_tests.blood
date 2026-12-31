@@ -270,6 +270,11 @@ test "a hard linked file that can't be written leaves no copy behind" {
         let d = open_append(a, " edited")?
         assert d.try_save() == "Permission denied"
         assert get(a)? == "shared" && names(t.path())? == ["a.md", "b.md"] && d.dirty()
+        // Another app's change is the more useful news.
+        chmod("644", a)?
+        put(a, "theirs")?
+        chmod("444", a)?
+        assert d.try_save() == "changed on disk"
     }
 }
 
@@ -524,5 +529,45 @@ fn why(path: str) -> str needs { std.sys.Fs, Sys } {
         "opened"
     } catch {
         Failed { message } => message
+    }
+}
+
+/// Notes each flush to disk and each write that replaces the old text.
+layer Fs.Noted(seen: std.sync.Channel<str>): std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        let _ = seen.send("sync")
+        std.sys.Fs.sync(fd, how)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        let _ = seen.send("rename")
+        std.sys.Fs.rename(from, to)?
+    }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        let _ = seen.send("overwrite")
+        std.sys.Fs.truncate(fd, len)?
+    }
+    ..
+}
+
+test "new text is on the disk before the old text goes" {
+    let seen = std.sync.Channel.unbounded<str>()
+    defer std.sync.Channel.release(move seen)
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        put(a, "old")?
+        let d = open_append(a, " new")?
+        assert provide { Fs.Noted(seen) } { d.try_save() } == "saved"
+        let steps: Vec<str> = []
+        let _ = seen.drain(mut steps)
+        assert steps == ["sync", "rename"]
+
+        hard_link(a, t.join("b.md")?)?
+        d.append(" newer")
+        assert provide { Fs.Noted(seen) } { d.try_save() } == "saved"
+        let steps: Vec<str> = []
+        let _ = seen.drain(mut steps)
+        assert steps == ["sync", "overwrite", "sync"]
     }
 }

@@ -102,6 +102,7 @@ priv fn write_file(path: str, text: str, keep: bool, check: bool, mut stamp: Opt
 
     if links > 1 {
         io(try std.sys.Fs.sync(fd, .Stable))?
+        if is_changed(target, expected) { fail ChangedOnDisk {} }
         // Opened before the overwrite, since a failure here leaves the file whole and needs no copy.
         let shared = std.sys.Fs.open(target, .WriteOnly) catch { e => fail failed(e) }
         defer std.sys.Fs.close_quiet(move shared)
