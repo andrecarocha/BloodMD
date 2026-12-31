@@ -1,0 +1,251 @@
+// See package.blood. Everything here runs on the main thread. Events queue up and a byte on a pipe
+// wakes the app, which declares the pipe's read end through `Shell.fd`.
+#import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
+#import <dlfcn.h>
+#import <fcntl.h>
+#import <objc/runtime.h>
+#import <unistd.h>
+
+// Defined by the `ui` package's macOS host.
+extern void *blood_mac_nswindow(uint64_t host);
+
+enum { EV_COMMAND = 1, EV_OPEN = 2, EV_APPEARANCE = 3, EV_ALERT = 4, EV_REOPEN = 5 };
+
+@interface BmdEvent : NSObject {
+@public
+    uint32_t kind;
+    uint64_t a, b;
+    NSData *text;
+}
+@end
+@implementation BmdEvent
+@end
+
+static NSMutableArray<BmdEvent *> *g_events;
+static int g_pipe[2] = { -1, -1 };
+
+static void push_event(uint32_t kind, uint64_t a, uint64_t b, NSData *text) {
+    BmdEvent *e = [BmdEvent new];
+    e->kind = kind;
+    e->a = a;
+    e->b = b;
+    e->text = text ? text : [NSData data];
+    [g_events addObject:e];
+    // A full pipe already has a wake pending.
+    (void)!write(g_pipe[1], "!", 1);
+}
+
+@interface BmdTarget : NSObject <NSMenuItemValidation>
+@end
+@implementation BmdTarget {
+@public
+    NSSet<NSNumber *> *disabled;
+}
+- (void)command:(NSMenuItem *)item {
+    push_event(EV_COMMAND, (uint64_t)item.tag, 0, nil);
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    return ![disabled containsObject:@(item.tag)];
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)ctx {
+    (void)path; (void)object; (void)change; (void)ctx;
+    push_event(EV_APPEARANCE, 0, 0, nil);
+}
+@end
+
+static BmdTarget *g_target;
+
+static NSString *string_of(const uint8_t *p, size_t n) {
+    NSString *s = n ? [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] : nil;
+    return s ? s : @"";
+}
+
+static void open_urls(id self, SEL sel, NSApplication *app, NSArray<NSURL *> *urls) {
+    (void)self; (void)sel; (void)app;
+    for (NSURL *url in urls) {
+        if (!url.isFileURL) continue;
+        const char *path = url.fileSystemRepresentation;
+        push_event(EV_OPEN, 0, 0, [NSData dataWithBytes:path length:strlen(path)]);
+    }
+}
+
+static BOOL handle_reopen(id self, SEL sel, NSApplication *app, BOOL visible) {
+    (void)self; (void)sel; (void)app;
+    if (visible) return YES;
+    push_event(EV_REOPEN, 0, 0, nil);
+    return NO;
+}
+
+// Call before the first window opens: files that launched the app arrive while AppKit starts.
+// Returns the pipe's read end, or -1.
+int32_t bloodmd_mac_start(void) {
+    if (g_target) return g_pipe[0];
+    if (pipe(g_pipe) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        fcntl(g_pipe[i], F_SETFL, O_NONBLOCK);
+        fcntl(g_pipe[i], F_SETFD, FD_CLOEXEC);
+    }
+    g_events = [NSMutableArray new];
+    g_target = [BmdTarget new];
+    Class delegate = objc_getClass("UiAppDelegate");
+    // Neither method exists in ui 0.0.28. If a later release adds one, this reports it.
+    bool ok = delegate
+        && class_addMethod(delegate, @selector(application:openURLs:), (IMP)open_urls, "v@:@@")
+        && class_addMethod(delegate, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)handle_reopen, "B@:@B");
+    if (!ok) fprintf(stderr, "bloodmd: ui's app delegate changed, so opening files from Finder may not work\n");
+    return g_pipe[0];
+}
+
+// Pops one event into the out-params and returns its text length, or -1 when none is left.
+int64_t bloodmd_mac_next(uint32_t *kind, uint64_t *a, uint64_t *b, uint8_t *text, size_t cap) {
+    char drain[64];
+    while (read(g_pipe[0], drain, sizeof drain) > 0) {}
+    if (g_events.count == 0) return -1;
+    BmdEvent *e = g_events.firstObject;
+    [g_events removeObjectAtIndex:0];
+    size_t n = e->text.length < cap ? e->text.length : cap;
+    if (n) memcpy(text, e->text.bytes, n);
+    *kind = e->kind;
+    *a = e->a;
+    *b = e->b;
+    // Leave a wake for the rest in case the caller stops here.
+    if (g_events.count) (void)!write(g_pipe[1], "!", 1);
+    return (int64_t)n;
+}
+
+static SEL standard_action(NSString *name) {
+    static NSDictionary<NSString *, NSString *> *map;
+    if (!map) map = @{
+        @"about" : @"orderFrontStandardAboutPanel:", @"hide" : @"hide:",
+        @"hide-others" : @"hideOtherApplications:", @"show-all" : @"unhideAllApplications:",
+        @"minimize" : @"performMiniaturize:", @"zoom" : @"performZoom:",
+        @"characters" : @"orderFrontCharacterPalette:", @"full-screen" : @"toggleFullScreen:",
+    };
+    NSString *sel = map[name];
+    return sel ? NSSelectorFromString(sel) : NULL;
+}
+
+// Replaces the menu bar. One item per line, fields split by tabs:
+//   menu <title> | sub <title> | end | sep | services | <id or standard action> <title> <key> <mods>
+// `mods` holds any of c (command), s (shift), o (option), t (control).
+void bloodmd_mac_set_menus(const uint8_t *spec, size_t len) {
+    NSMenu *bar = [NSMenu new];
+    NSMenu *menu = nil, *parent = nil;
+    for (NSString *line in [string_of(spec, len) componentsSeparatedByString:@"\n"]) {
+        NSArray<NSString *> *f = [line componentsSeparatedByString:@"\t"];
+        NSString *kind = f[0];
+        if (kind.length == 0) continue;
+        if ([kind isEqualToString:@"menu"] || [kind isEqualToString:@"sub"]) {
+            NSMenu *m = [[NSMenu alloc] initWithTitle:f[1]];
+            NSMenuItem *holder = [[NSMenuItem alloc] initWithTitle:f[1] action:nil keyEquivalent:@""];
+            holder.submenu = m;
+            bool sub = [kind isEqualToString:@"sub"];
+            parent = sub ? menu : nil;
+            [(sub ? menu : bar) addItem:holder];
+            menu = m;
+            if (!sub && [f[1] isEqualToString:@"Window"]) [NSApp setWindowsMenu:m];
+            if (!sub && [f[1] isEqualToString:@"Help"]) [NSApp setHelpMenu:m];
+        } else if ([kind isEqualToString:@"end"]) {
+            menu = parent;
+        } else if ([kind isEqualToString:@"sep"]) {
+            [menu addItem:[NSMenuItem separatorItem]];
+        } else if ([kind isEqualToString:@"services"]) {
+            NSMenu *m = [[NSMenu alloc] initWithTitle:@"Services"];
+            [menu addItemWithTitle:@"Services" action:nil keyEquivalent:@""].submenu = m;
+            [NSApp setServicesMenu:m];
+        } else if (f.count == 4) {
+            SEL std = standard_action(kind);
+            NSMenuItem *item = [menu addItemWithTitle:f[1] action:std ? std : @selector(command:) keyEquivalent:f[2]];
+            if (!std) {
+                item.target = g_target;
+                item.tag = kind.integerValue;
+            }
+            NSEventModifierFlags mods = 0;
+            if ([f[3] containsString:@"c"]) mods |= NSEventModifierFlagCommand;
+            if ([f[3] containsString:@"s"]) mods |= NSEventModifierFlagShift;
+            if ([f[3] containsString:@"o"]) mods |= NSEventModifierFlagOption;
+            if ([f[3] containsString:@"t"]) mods |= NSEventModifierFlagControl;
+            item.keyEquivalentModifierMask = mods;
+        }
+    }
+    [NSApp setMainMenu:bar];
+    static bool observing;
+    if (!observing) [NSApp addObserver:g_target forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    observing = true;
+}
+
+// Greys out exactly these command ids.
+void bloodmd_mac_disable(const uint64_t *ids, size_t n) {
+    NSMutableSet *set = [NSMutableSet new];
+    for (size_t i = 0; i < n; i++) [set addObject:@(ids[i])];
+    g_target->disabled = set;
+}
+
+bool bloodmd_mac_is_dark(void) {
+    // Also asked before the first window exists.
+    NSAppearance *look = [NSApplication sharedApplication].effectiveAppearance;
+    NSAppearanceName name = [look bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [name isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+// Marks the window's close button and gives its title bar the file's icon and path.
+void bloodmd_mac_set_document(uint64_t host, bool edited, const uint8_t *path, size_t len) {
+    NSWindow *win = (__bridge NSWindow *)blood_mac_nswindow(host);
+    if (!win) return;
+    if (win.documentEdited != edited) win.documentEdited = edited;
+    NSString *file = len ? [NSFileManager.defaultManager stringWithFileSystemRepresentation:(const char *)path length:len] : nil;
+    NSURL *url = file ? [NSURL fileURLWithPath:file isDirectory:NO] : nil;
+    if (win.representedURL != url && ![win.representedURL isEqual:url]) win.representedURL = url;
+}
+
+// Shows a sheet on `host`, or a panel when `host` is 0. Buttons split by newlines, default first.
+// The answer arrives as EV_ALERT with `a` = token and `b` = the button's index.
+bool bloodmd_mac_alert(uint64_t host, uint64_t token, bool critical, const uint8_t *title, size_t title_len,
+                       const uint8_t *detail, size_t detail_len, const uint8_t *buttons, size_t buttons_len) {
+    NSWindow *win = host ? (__bridge NSWindow *)blood_mac_nswindow(host) : nil;
+    if (host && (!win || win.attachedSheet)) return false;
+    NSAlert *alert = [NSAlert new];
+    alert.alertStyle = critical ? NSAlertStyleCritical : NSAlertStyleWarning;
+    alert.messageText = string_of(title, title_len);
+    alert.informativeText = string_of(detail, detail_len);
+    for (NSString *b in [string_of(buttons, buttons_len) componentsSeparatedByString:@"\n"]) {
+        NSButton *button = [alert addButtonWithTitle:b];
+        if ([b isEqualToString:@"Don’t Save"]) {
+            button.keyEquivalent = @"d";
+            button.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+        }
+    }
+    void (^done)(NSModalResponse) = ^(NSModalResponse r) {
+        // A sheet that ends without an answer reports the last button, which is never destructive.
+        uint64_t last = alert.buttons.count - 1;
+        uint64_t i = r >= NSAlertFirstButtonReturn ? (uint64_t)(r - NSAlertFirstButtonReturn) : last;
+        push_event(EV_ALERT, token, i <= last ? i : last, nil);
+    };
+    if (win) {
+        if (win.miniaturized) [win deminiaturize:nil];
+        [win makeKeyAndOrderFront:nil];
+        [alert beginSheetModalForWindow:win completionHandler:done];
+    } else {
+        done([alert runModal]);
+    }
+    return true;
+}
+
+// `ui` registers a font by family name or by file, and neither reaches SF Pro's italics: the names
+// are private, and it takes a file's first instance, which is Ultralight. `ui` turns a path into
+// fonts through this one CoreText call, so this definition, which the linker prefers over
+// CoreText's, answers two made-up paths and passes every other URL on.
+CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef url) {
+    NSString *path = ((__bridge NSURL *)url).path;
+    if ([path hasPrefix:@"/bloodmd/system-"]) {
+        bool bold = [path hasSuffix:@"bold-italic"];
+        NSFont *font = [NSFont systemFontOfSize:16 weight:bold ? NSFontWeightBold : NSFontWeightRegular];
+        NSFontDescriptor *d = [font.fontDescriptor
+            fontDescriptorWithSymbolicTraits:font.fontDescriptor.symbolicTraits | NSFontDescriptorTraitItalic];
+        return (CFArrayRef)CFBridgingRetain(@[ d ]);
+    }
+    static CFArrayRef (*real)(CFURLRef);
+    if (!real) real = (CFArrayRef(*)(CFURLRef))dlsym(RTLD_NEXT, "CTFontManagerCreateFontDescriptorsFromURL");
+    return real ? real(url) : NULL;
+}

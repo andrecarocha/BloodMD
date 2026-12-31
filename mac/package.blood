@@ -1,0 +1,14 @@
+/// `mac`: the AppKit pieces `ui` has no API for: app menus, files opened from Finder, system
+/// appearance, alerts with three buttons, the edited dot, and the system italic faces.
+Package {
+    name: "mac"
+    caps: []
+    ffi: Ffi {
+        symbols: ["bloodmd_mac_*"]
+        macos: Link {
+            c_sources: ["mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "CoreText"]
+        }
+    }
+}

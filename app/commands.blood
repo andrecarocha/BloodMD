@@ -1,0 +1,121 @@
+/// Every menu command, its shortcut, and the menu bar they make. Standard items such as Hide and
+/// Minimize go straight to AppKit and have no command.
+namespace bloodmd
+
+@derive(Copy, Eq, Show)
+pub enum Command {
+    New
+    Open
+    Save
+    SaveAs
+    CloseWindow
+    Quit
+    Undo
+    Redo
+    Cut
+    Copy
+    Paste
+    SelectAll
+    Find
+    FindNext
+    FindPrevious
+    Bold
+    Italic
+    Code
+    Strikethrough
+    Link
+    Heading1
+    Heading2
+    Heading3
+    Paragraph
+    ToggleView
+    ToggleOutline
+    Help
+}
+
+pub const COMMANDS: [Command; 27] = [
+    .New, .Open, .Save, .SaveAs, .CloseWindow, .Quit, .Undo, .Redo, .Cut, .Copy, .Paste, .SelectAll,
+    .Find, .FindNext, .FindPrevious, .Bold, .Italic, .Code, .Strikethrough, .Link,
+    .Heading1, .Heading2, .Heading3, .Paragraph, .ToggleView, .ToggleOutline, .Help,
+]
+
+/// The number AppKit carries for a command: its place in `COMMANDS`, from 1.
+pub fn Command.id(c: Command) -> u64 {
+    for i in 0..COMMANDS.len() { if COMMANDS[i] == c { return i + 1 } }
+    0
+}
+
+pub fn Command.from_id(id: u64) -> Option<Command> {
+    if id >= 1 && id <= COMMANDS.len() { .Some(COMMANDS[id - 1]) } else { .None }
+}
+
+/// Title, key and modifiers (`c` command, `s` shift, `o` option, `t` control).
+priv fn Command.item(c: Command) -> (str, str, str) {
+    match c {
+        .New => ("New", "n", "c")
+        .Open => ("Open…", "o", "c")
+        .Save => ("Save", "s", "c")
+        .SaveAs => ("Save As…", "s", "cs")
+        .CloseWindow => ("Close Window", "w", "c")
+        .Quit => ("Quit BloodMD", "q", "c")
+        .Undo => ("Undo", "z", "c")
+        .Redo => ("Redo", "z", "cs")
+        .Cut => ("Cut", "x", "c")
+        .Copy => ("Copy", "c", "c")
+        .Paste => ("Paste", "v", "c")
+        .SelectAll => ("Select All", "a", "c")
+        .Find => ("Find…", "f", "c")
+        .FindNext => ("Find Next", "g", "c")
+        .FindPrevious => ("Find Previous", "g", "cs")
+        .Bold => ("Bold", "b", "c")
+        .Italic => ("Italic", "i", "c")
+        .Code => ("Code", "e", "c")
+        .Strikethrough => ("Strikethrough", "x", "cs")
+        .Link => ("Link", "k", "c")
+        .Heading1 => ("Heading 1", "1", "c")
+        .Heading2 => ("Heading 2", "2", "c")
+        .Heading3 => ("Heading 3", "3", "c")
+        .Paragraph => ("Paragraph", "0", "c")
+        .ToggleView => ("Toggle Source / Formatted", "/", "c")
+        .ToggleOutline => ("Toggle Outline", "\\", "c")
+        .Help => ("BloodMD Help", "?", "c")
+    }
+}
+
+priv fn put(mut out: str, commands: Vec<Command>) {
+    for c in commands {
+        let (title, key, mods) = c.item()
+        out.push("${c.id()}\t${title}\t${key}\t${mods}\n")
+    }
+}
+
+/// The menu bar, in the line format `mac.Sys.set_menus` reads.
+pub fn menu_spec() -> str {
+    let out = "menu\tBloodMD\nabout\tAbout BloodMD\t\t\nsep\nservices\nsep\n"
+    out.push("hide\tHide BloodMD\th\tc\nhide-others\tHide Others\th\tco\nshow-all\tShow All\t\t\nsep\n")
+    put(mut out, [.Quit])
+    out.push("menu\tFile\n")
+    put(mut out, [.New, .Open])
+    out.push("sep\n")
+    put(mut out, [.Save, .SaveAs])
+    out.push("sep\n")
+    put(mut out, [.CloseWindow])
+    out.push("menu\tEdit\n")
+    put(mut out, [.Undo, .Redo])
+    out.push("sep\n")
+    put(mut out, [.Cut, .Copy, .Paste, .SelectAll])
+    out.push("sep\nsub\tFind\n")
+    put(mut out, [.Find, .FindNext, .FindPrevious])
+    out.push("end\nsep\ncharacters\tEmoji & Symbols\t \tct\n")
+    out.push("menu\tFormat\n")
+    put(mut out, [.Bold, .Italic, .Code, .Strikethrough, .Link])
+    out.push("sep\n")
+    put(mut out, [.Heading1, .Heading2, .Heading3, .Paragraph])
+    out.push("menu\tView\n")
+    put(mut out, [.ToggleView, .ToggleOutline])
+    out.push("sep\nfull-screen\tEnter Full Screen\tf\tct\n")
+    out.push("menu\tWindow\nminimize\tMinimize\tm\tc\nzoom\tZoom\t\t\nsep\n")
+    out.push("menu\tHelp\n")
+    put(mut out, [.Help])
+    out
+}

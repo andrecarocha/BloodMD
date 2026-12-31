@@ -1,0 +1,16 @@
+namespace bloodmd
+
+test "every command is in the menu bar once, under its own shortcut" {
+    let spec = menu_spec()
+    let lines: Vec<str> = [l.clone() for l in spec.split("\n")]
+    let chords: Vec<str> = []
+    for c in COMMANDS {
+        let mine: Vec<str> = [l.clone() for l in lines if l.starts_with("${c.id()}\t")]
+        assert mine.len() == 1
+        let f: Vec<str> = [p.clone() for p in mine[0].split("\t")]
+        let chord = "${f[2]}+${f[3]}"
+        assert !chords.contains(chord)
+        chords.push(chord)
+        assert Command.from_id(c.id()) == .Some(c)
+    }
+}

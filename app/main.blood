@@ -1,9 +1,72 @@
 namespace bloodmd
 
-@derive(Copy, Eq) pub enum Msg { Noop }
-@derive(Copy) pub struct State {}
+@derive(Copy, Eq) pub enum Msg { Native, Change(ui.WindowInfo) }
 
-fn draw(_s: State, mut v: ui.View<Msg>) { v.label("BloodMD") }
-fn on(mut _s: State, move _m: Msg, mut _c: ui.Cmds<Msg>) {}
+pub struct State {
+    dark: bool
+    log: str = ""
+    host: u64 = 0
+}
 
-pub fn main() -> u8 { provide { ui.WindowHost } { ui.app.run("BloodMD", 900.0, 700.0, State {}, draw, on) } }
+const W: ui.app.Main = ui.app.MAIN
+
+fn draw(_id: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    let t = Theme.of(s.dark)
+    let bg = v.style(ui.Style { bg: .Some(t.background) })
+    v.stack("editor", ui.Box { h: .Fill, style: bg }) { mut v =>
+        let y: f32 = 60.0
+        for (face, name) in [(ui.FACE_REGULAR, "Regular"), (FACE_ITALIC, "Italic words"), (ui.FACE_BOLD, "Bold"), (FACE_BOLD_ITALIC, "Bold italic"), (FACE_CODE, "Menlo code 0O")] {
+            let _ = v.paint_text(name, ui.PaintText { at: ui.Rect.new(40.0, y, 600.0, 40.0), color: t.text, font: ui.Font { size_pt: 24.0, face, explicit_face: true } })
+            y += 44.0
+        }
+        let _ = v.paint_text(s.log, ui.PaintText { at: ui.Rect.new(40.0, y, 800.0, 30.0), color: t.accent, font: ui.Font { size_pt: 14.0 } })
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { ui.WindowHost, mac.Sys } {
+        let wake = mac.Sys.start()
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        r.font(FACE_ITALIC, mac.ITALIC)
+        r.font(FACE_BOLD_ITALIC, mac.BOLD_ITALIC)
+        r.font(FACE_CODE, "Menlo")
+        let s = State { dark: mac.Sys.is_dark() }
+        while r.next(mut s,
+            { st, mut sh =>
+                let spec = ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 900.0, h: 700.0 } }, theme: if st.dark { .Dark } else { .Light } }
+                sh.window_with(W, "BloodMD", spec)
+                sh.on_change({ i => Msg.Change(i) })
+                sh.fd(wake, Msg.Native)
+            },
+            { id, st, mut v => draw(id, st, mut v) },
+            { mut st, move m, mut c =>
+                match move m {
+                    .Change(_) => {}
+                    .Native => {
+                        while mac.next_event() is .Some(e) {
+                            match e {
+                                .Appearance => st.dark = mac.Sys.is_dark()
+                                .Command(id) => {
+                                    st.log = "${st.log} ${Command.from_id(id)}"
+                                    if Command.from_id(id) == .Some(.Quit) { c.quit() }
+                                    if Command.from_id(id) == .Some(.Save) { let _ = mac.Sys.alert(st.host, 7, false, "Do you want to save the changes you made to “Untitled”?", "Your changes will be lost if you don’t save them.", "Save\nDon’t Save\nCancel") }
+                                }
+                                .Open(p) => st.log = "${st.log} open ${p}"
+                                .Answer { token, button } => st.log = "${st.log} answer ${token}:${button}"
+                                .Reopen => st.log = "${st.log} reopen"
+                            }
+                        }
+                    }
+                }
+            },
+        ) {
+            if s.host == 0 && r.window_handle(W) != 0 {
+                s.host = r.window_handle(W)
+                mac.Sys.set_menus(menu_spec())
+                mac.Sys.set_document(s.host, true, "/tmp/x.md")
+            }
+        }
+        0
+    }
+}

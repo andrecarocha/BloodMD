@@ -1,0 +1,83 @@
+namespace bloodmd
+
+/// Every grapheme is `size` wide, so a test can count columns.
+layer Measure.Fixed: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        out.clear()
+        for s in stops {
+            let n: u64 = 0
+            let p: u64 = 0
+            while p < s { p = std.text.next_grapheme_bytes(text.view_of(), p); n += 1 }
+            out.push(n.to_f32() * face.size)
+        }
+    }
+}
+
+priv const TEN: Face = Face { slot: 0, size: 10.0 }
+
+priv fn rows(text: str, wrap: f32) -> Vec<str> needs { Measure } {
+    let l = lay_line(text, [FaceRun { len: text.len(), face: TEN }], wrap, 20.0)
+    [text[r.start..r.end].clone() for r in l.rows]
+}
+
+test "wraps between words and lets the space hang" {
+    provide { Measure.Fixed } {
+        assert rows("one two three", 70.0) == ["one two ", "three"]
+        assert rows("one two", 70.0) == ["one two"]
+    }
+}
+
+test "a word wider than the column breaks between graphemes" {
+    provide { Measure.Fixed } {
+        assert rows("abcdefgh", 30.0) == ["abc", "def", "gh"]
+        assert rows("a👍🏽👍🏽b", 20.0) == ["a👍🏽", "👍🏽b"]
+    }
+}
+
+test "Japanese wraps without spaces" {
+    provide { Measure.Fixed } {
+        assert rows("ab 日本語", 40.0) == ["ab 日", "本語"]
+    }
+}
+
+test "an empty line still has one row to hold the caret" {
+    provide { Measure.Fixed } {
+        let l = lay_line("", [], 100.0, 20.0)
+        assert l.rows.len() == 1 && l.height() == 20.0
+        assert l.caret(0) == (0.0, 0.0) && l.hit(50.0, 5.0) == 0
+    }
+}
+
+test "runs keep their own size and split at a wrap" {
+    provide { Measure.Fixed } {
+        let l = lay_line("ab cd", [FaceRun { len: 1, face: TEN }, FaceRun { len: 4, face: Face { slot: 3, size: 20.0 } }], 60.0, 20.0)
+        assert l.rows == [Row { start: 0, end: 3 }, Row { start: 3, end: 5 }]
+        assert [(p.start, p.end, p.run, p.x) for p in l.pieces] == [(0, 1, 0, 0.0), (1, 3, 1, 10.0), (3, 5, 1, 0.0)]
+    }
+}
+
+test "a selection across a wrap covers both rows" {
+    provide { Measure.Fixed } {
+        let l = lay_line("one two three", [FaceRun { len: 13, face: TEN }], 70.0, 20.0)
+        assert l.cover(4, 10) == [(0, 40.0, 40.0), (1, 0.0, 20.0)]
+    }
+}
+
+test "clicking on a caret position lands on it" (seed: u64, mut random: std.Tape) {
+    let words: Vec<str> = ["a", "word", " ", " ", "👍🏽", "日本", "é", "longerword"]
+    let text = ""
+    for _ in 0..random.pick(12) { text.push(words[random.pick(words.len())]) }
+    let wrap = 30.0 + random.pick(12).to_f32() * 10.0
+    provide { Measure.Fixed } {
+        let l = lay_line(text, [FaceRun { len: text.len(), face: TEN }], wrap, 20.0)
+        let at: u64 = 0
+        loop {
+            let (x, y) = l.caret(at)
+            assert l.hit(x, y + 1.0) == at
+            if at >= text.len() { break }
+            at = std.text.next_grapheme(text, at)
+        }
+        assert l.rows[0].start == 0 && l.rows[l.rows.len() - 1].end == text.len()
+        for i in 1..l.rows.len() { assert l.rows[i - 1].end == l.rows[i].start }
+    }
+}
