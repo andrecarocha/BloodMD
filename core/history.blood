@@ -1,0 +1,94 @@
+/// Undo and redo, with typing coalesced into steps.
+namespace core
+
+/// How long a pause in typing starts a new undo step.
+pub const COALESCE_WINDOW_NS: u64 = 800_000_000
+
+@derive(Eq, Show)
+pub struct Edit {
+    /// Range in the document before the edit.
+    pub range: Range
+    pub old_text: str
+    pub new_text: str
+}
+
+/// The range the new text occupies once the edit is applied.
+pub fn Edit.new_range(e: Edit) -> Range {
+    Range.new(e.range.start, e.range.start + e.new_text.len())
+}
+
+@derive(Copy, Eq, Show)
+pub enum EditKind {
+    /// Single-character typing; consecutive ones coalesce.
+    Typing
+    /// Backspace and delete; consecutive ones coalesce.
+    Deleting
+    /// Anything else (paste, cut, newline, formatting): always its own step.
+    Other
+}
+
+pub struct Transaction {
+    pub edits: Vec<Edit>
+    pub selection_before: Selection
+    pub selection_after: Selection
+    priv kind: EditKind
+    priv last_edit_ns: u64
+}
+
+pub struct History {
+    priv undo: Vec<Transaction> = []
+    priv redo: Vec<Transaction> = []
+    /// Set to stop the next edit from joining the last step, as after a caret move.
+    priv sealed: bool = false
+}
+
+pub fn History.new() -> History { History {} }
+
+pub fn History.record(
+    mut h: History,
+    move edit: Edit,
+    kind: EditKind,
+    selection_before: Selection,
+    selection_after: Selection,
+    now_ns: u64,
+) {
+    h.redo.clear()
+    let n = h.undo.len()
+    if n > 0 && !h.sealed && kind != EditKind.Other && joins_step(h.undo[n - 1], kind, selection_before, now_ns) {
+        h.undo[n - 1].edits.push(move edit)
+        h.undo[n - 1].selection_after = selection_after
+        h.undo[n - 1].last_edit_ns = now_ns
+        return
+    }
+    h.sealed = false
+    h.undo.push(Transaction { edits: [move edit], selection_before, selection_after, kind, last_edit_ns: now_ns })
+}
+
+/// A clock that went backwards counts as no time passing.
+priv fn joins_step(last: Transaction, kind: EditKind, selection_before: Selection, now_ns: u64) -> bool {
+    let idle = if now_ns > last.last_edit_ns { now_ns - last.last_edit_ns } else { 0 }
+    last.kind == kind && idle < COALESCE_WINDOW_NS && last.selection_after == selection_before
+}
+
+/// Keep the next edit out of the last step.
+pub fn History.seal(mut h: History) { h.sealed = true }
+
+/// Move the last step to the redo side and return a copy to apply.
+pub fn History.pop_undo(mut h: History) -> Option<Transaction> {
+    let .Some(tx) = (try h.undo.pop()).ok() else { return .None }
+    h.redo.push(tx.clone())
+    h.sealed = true
+    .Some(tx)
+}
+
+/// Move the last undone step back and return a copy to apply.
+pub fn History.pop_redo(mut h: History) -> Option<Transaction> {
+    let .Some(tx) = (try h.redo.pop()).ok() else { return .None }
+    h.undo.push(tx.clone())
+    h.sealed = true
+    .Some(tx)
+}
+
+pub fn History.can_undo(h: History) -> bool { !h.undo.is_empty() }
+
+pub fn History.can_redo(h: History) -> bool { !h.redo.is_empty() }
