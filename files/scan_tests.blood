@@ -96,6 +96,27 @@ test "malformed snapshots are ignored and kept and temps are swept" {
     }
 }
 
+/// The current folder was deleted.
+layer Fs.NoHere: std.sys.Fs needs { std.sys.Fs } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        if path == "." { fail std.sys.io_of(std.os.ENOENT, path) }
+        std.sys.Fs.resolve(path)?
+    }
+    ..
+}
+
+test "text comes back even when its relative path means nothing" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let d = Doc.edited("draft")
+        d.path = .Some("notes.md")
+        let _ = provide { Fs.NoHere } { crash(dir, d)? }
+        assert shown(relaunch(dir)?) == ["untitled: draft"]
+    }
+}
+
 test "a relative document path comes back absolute" {
     provide { std.sys.Host, Sys, Volume.Live } {
         let t = std.r#test.TempDir.new()?

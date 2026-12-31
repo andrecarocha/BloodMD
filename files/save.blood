@@ -106,7 +106,6 @@ priv fn write_file(path: str, text: str, keep: bool, check: bool, mut stamp: Opt
         // Opened before the overwrite, since a failure here leaves the file whole and needs no copy.
         let shared = std.sys.Fs.open(target, .WriteOnly) catch { e => fail failed(e) }
         defer std.sys.Fs.close_quiet(move shared)
-        if is_changed(target, expected) { fail ChangedOnDisk {} }
         overwrite_in_place(shared, target, text, mut stamp) catch {
             Failed { message } => {
                 done = true
