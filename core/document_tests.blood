@@ -1,0 +1,209 @@
+namespace core
+
+priv fn doc_at(text: str, caret: u64) -> Document {
+    let d = Document.from_text(text)
+    d.set_selection(Selection.cursor(caret))
+    d
+}
+
+priv fn type_at(mut d: Document, text: str, now_ns: u64) { d.insert(text, now_ns) }
+
+test "a no-op edit keeps the caret inside the text" {
+    let d = Document.new()
+    d.edit(Range.new(1, 1), "", .Typing, Selection.cursor(1), 0)
+    assert d.selection() == Selection.cursor(0)
+    assert d.version() == 0 && !d.can_undo()
+}
+
+test "typing coalesces into one undo step until a pause" {
+    let d = Document.new()
+    type_at(mut d, "a", 5)
+    type_at(mut d, "b", 5 + COALESCE_WINDOW_NS - 1)
+    type_at(mut d, "c", 5 + 2 * COALESCE_WINDOW_NS - 1)
+    assert d.text() == "abc"
+    assert d.undo() && d.text() == "ab"
+    assert d.undo() && d.text() == ""
+    assert !d.undo()
+    assert d.redo() && d.text() == "ab"
+    assert d.selection() == Selection.cursor(2)
+}
+
+test "moving the caret breaks coalescing" {
+    let d = Document.new()
+    type_at(mut d, "a", 0)
+    d.move_left(false)
+    d.move_right(false)
+    type_at(mut d, "b", 0)
+    assert d.undo() && d.text() == "a"
+}
+
+test "deletes coalesce apart from typing, and a paste is its own step" {
+    let d = Document.new()
+    d.insert("a", 0)
+    d.insert("bcd", 0)
+    d.backspace(0)
+    d.backspace(0)
+    assert d.text() == "ab"
+    assert d.undo() && d.text() == "abcd"
+    assert d.undo() && d.text() == "a"
+}
+
+test "an edit after undo drops the redo steps" {
+    let d = Document.new()
+    d.insert("a", 0)
+    assert d.undo() && d.can_redo()
+    d.insert("b", 0)
+    assert !d.can_redo() && !d.redo()
+}
+
+test "dirty tracking follows the version that was saved" {
+    let d = Document.new()
+    assert !d.is_dirty()
+    d.insert("x", 0)
+    assert d.is_dirty()
+    let written = d.version()
+    d.insert("y", 0)
+    d.mark_saved(written)
+    assert d.is_dirty()
+    d.mark_saved(d.version())
+    assert !d.is_dirty()
+    assert d.undo() && d.is_dirty()
+}
+
+test "newline continues bullets, numbers, tasks and quotes" {
+    let cases: Vec<(str, str)> = [
+        ("- one", "- one\n- "),
+        ("  9. nine", "  9. nine\n  10. "),
+        ("3) x", "3) x\n4) "),
+        ("- [x] done", "- [x] done\n- [ ] "),
+        ("> quote", "> quote\n> "),
+        ("plain", "plain\n"),
+        ("1234567890. x", "1234567890. x\n"),
+    ]
+    for c in cases {
+        let d = doc_at(c.0, c.0.len())
+        d.newline(0)
+        assert d.text() == c.1
+    }
+}
+
+test "newline on an empty item ends the list" {
+    let d = doc_at("- one\n- ", 8)
+    d.newline(0)
+    assert d.text() == "- one\n"
+    assert d.selection() == Selection.cursor(6)
+    let long = "- ${std.text.repeat(" ", 200)}"
+    let padded = doc_at(long, long.len())
+    padded.newline(0)
+    assert padded.text() == ""
+}
+
+test "newline finds a marker behind an indent longer than the first look" {
+    let indent = std.text.repeat(" ", 300)
+    let d = doc_at("$indent- x", 303)
+    d.newline(0)
+    assert d.text() == "$indent- x\n$indent- "
+}
+
+test "toggling bold round-trips" {
+    let d = Document.from_text("make bold")
+    d.set_selection(Selection { anchor: 5, head: 9 })
+    d.toggle_wrap("**", 0)
+    assert d.text() == "make **bold**"
+    assert d.selected_text() == "bold"
+    d.toggle_wrap("**", 0)
+    assert d.text() == "make bold"
+    assert d.selected_text() == "bold"
+}
+
+test "toggling a selection that includes the markers unwraps it" {
+    let d = Document.from_text("**bold**")
+    d.select_all()
+    d.toggle_wrap("**", 0)
+    assert d.text() == "bold" && d.selected_text() == "bold"
+}
+
+test "toggling an empty selection puts the caret inside the pair" {
+    let d = doc_at("", 0)
+    d.toggle_wrap("`", 0)
+    assert d.text() == "``"
+    assert d.selection() == Selection.cursor(1)
+}
+
+test "headings set, change and toggle" {
+    let d = doc_at("Title", 2)
+    d.set_heading(2, 0)
+    assert d.text() == "## Title"
+    assert d.selection() == Selection.cursor(5)
+    d.set_heading(1, 0)
+    assert d.text() == "# Title"
+    d.set_heading(1, 0)
+    assert d.text() == "Title"
+}
+
+test "indent and outdent lines" {
+    let d = Document.from_text("- a\n- b")
+    d.select_all()
+    d.indent(false, 0)
+    assert d.text() == "  - a\n  - b"
+    d.indent(true, 0)
+    assert d.text() == "- a\n- b"
+}
+
+test "tab indents list items but inserts spaces in prose" {
+    let d = doc_at("- item", 6)
+    d.tab(0)
+    assert d.text() == "  - item"
+    assert d.selection() == Selection.cursor(8)
+    let prose = doc_at("prose", 5)
+    prose.tab(0)
+    assert prose.text() == "prose    "
+}
+
+test "inserting a link puts the caret in the URL" {
+    let d = Document.from_text("tern")
+    d.select_all()
+    d.insert_link(0)
+    assert d.text() == "[tern]()"
+    assert d.selection() == Selection.cursor(7)
+}
+
+test "arrows collapse a selection to its edge" {
+    let d = Document.from_text("abcdef")
+    d.set_selection(Selection { anchor: 4, head: 2 })
+    d.move_right(false)
+    assert d.selection() == Selection.cursor(4)
+    d.set_selection(Selection { anchor: 4, head: 2 })
+    d.move_left(false)
+    assert d.selection() == Selection.cursor(2)
+    d.move_left(true)
+    assert d.selection() == Selection { anchor: 2, head: 1 }
+}
+
+test "line and document motions" {
+    let d = doc_at("one two\nthree four", 12)
+    d.move_line_start(false)
+    assert d.selection() == Selection.cursor(8)
+    d.move_line_end(true)
+    assert d.selected_text() == "three four"
+    d.move_doc_start(false)
+    d.move_word_right(true)
+    assert d.selected_text() == "one"
+    d.move_doc_end(false)
+    d.move_word_left(true)
+    assert d.selected_text() == "four"
+}
+
+test "deleting a word or back to the line start" {
+    let d = doc_at("one two\nthree four", 18)
+    d.delete_word_left(0)
+    assert d.text() == "one two\nthree "
+    d.delete_to_line_start(0)
+    assert d.text() == "one two\n"
+    d.delete(0)
+    assert d.text() == "one two\n"
+}
+
+test "the caret's column counts scalars" {
+    assert doc_at("x\naé👍🏽b", 13).cursor_position() == (1, 4)
+}

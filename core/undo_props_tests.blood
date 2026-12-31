@@ -1,0 +1,174 @@
+/// Property: undo and redo never lose or corrupt text.
+///
+/// Generated command sequences drive a real `Document` with a clock that makes typing both merge
+/// and split. After every step:
+///   1. undo then redo restores the text before the undo, redo then undo restores the text before
+///      the redo, and the selection stays inside the text on scalar boundaries. Redo puts the
+///      caret where the edit left it, not where the user moved it later.
+///   2. undoing everything gives the original text, and redoing as many steps gives the text from
+///      before that run.
+namespace core
+
+@derive(Copy, Eq, Show)
+priv enum OpCommand {
+    Type
+    Paste
+    Backspace
+    Delete
+    DeleteWordLeft
+    DeleteToLineStart
+    Newline
+    Tab
+    Indent
+    ToggleWrap
+    SetHeading
+    InsertLink
+    MoveTo
+    Left
+    Right
+    SelectAll
+    /// `edit` with any range, which may start inside a scalar, and an unclipped caret.
+    RawEdit
+    /// Pass time; `flag` crosses the coalescing window.
+    Wait
+    Undo
+    Redo
+}
+
+/// A command and the arguments it may use.
+@derive(Eq, Show)
+priv struct Op {
+    command: OpCommand
+    text: str
+    kind: EditKind
+    at: u64
+    len: u64
+    flag: bool
+}
+
+/// How often each command comes up.
+priv fn op_weights() -> Vec<(u64, OpCommand)> {
+    [
+        (6, .Type), (1, .Paste), (3, .Backspace), (2, .Delete), (1, .DeleteWordLeft),
+        (1, .DeleteToLineStart), (2, .Newline), (1, .Tab), (1, .Indent), (1, .ToggleWrap),
+        (1, .SetHeading), (1, .InsertLink), (2, .MoveTo), (1, .Left), (1, .Right), (1, .SelectAll),
+        (2, .RawEdit), (2, .Wait), (3, .Undo), (2, .Redo),
+    ]
+}
+
+priv fn draw_snippet(mut t: std.Tape, count: u64) -> str {
+    let pieces: Vec<str> = ["a", "b", " ", "\n", "é", "👍🏽", "-", "*", "#", "|", "`", "1."]
+    let out = ""
+    for _ in 0..count { out.push(pieces[t.pick(pieces.len())]) }
+    out
+}
+
+priv fn draw_op(mut t: std.Tape) -> Op {
+    let ways = op_weights()
+    let total: u64 = 0
+    for w in ways { total += w.0 }
+    let left = t.pick(total)
+    let ix: u64 = 0
+    while left >= ways[ix].0 {
+        left -= ways[ix].0
+        ix += 1
+    }
+    let command = ways[ix].1
+    let count = if command == OpCommand.Type { 1 } else { t.pick(6) }
+    let kinds: Vec<EditKind> = [.Typing, .Deleting, .Other]
+    Op { command, text: draw_snippet(mut t, count), kind: kinds[t.pick(3)], at: t.pick(64), len: t.pick(8), flag: t.bool() }
+}
+
+priv fn apply_op(mut d: Document, op: Op, mut now_ns: u64) {
+    match op.command {
+        .Type => {
+            let r = d.selection().range()
+            d.edit(r, op.text, .Typing, Selection.cursor(r.start + op.text.len()), now_ns)
+        }
+        .Paste => d.insert(op.text, now_ns)
+        .Backspace => d.backspace(now_ns)
+        .Delete => d.delete(now_ns)
+        .DeleteWordLeft => d.delete_word_left(now_ns)
+        .DeleteToLineStart => d.delete_to_line_start(now_ns)
+        .Newline => d.newline(now_ns)
+        .Tab => d.tab(now_ns)
+        .Indent => d.indent(op.flag, now_ns)
+        .ToggleWrap => {
+            let markers: Vec<str> = ["**", "*", "`", "~~"]
+            d.toggle_wrap(markers[op.len % 4], now_ns)
+        }
+        .SetHeading => d.set_heading(op.len % 4, now_ns)
+        .InsertLink => d.insert_link(now_ns)
+        .MoveTo => d.move_to(op.at, op.flag)
+        .Left => d.move_left(op.flag)
+        .Right => d.move_right(op.flag)
+        .SelectAll => d.select_all()
+        .RawEdit => d.edit(Range.new(op.at, op.at + op.len), op.text, op.kind, Selection.cursor(op.at), now_ns)
+        .Wait => { now_ns += if op.flag { COALESCE_WINDOW_NS + 1_000_000 } else { 10_000_000 } }
+        .Undo => { let _ = d.undo() }
+        .Redo => { let _ = d.redo() }
+    }
+}
+
+priv fn selection_is_valid(d: Document) -> bool {
+    let text = d.text()
+    let s = d.selection()
+    s.anchor <= text.len() && s.head <= text.len() && text.is_char_boundary(s.anchor) && text.is_char_boundary(s.head)
+}
+
+/// What broke when the last step was taken back and forth, or "".
+priv fn reversal_fault(mut d: Document) -> str {
+    if !selection_is_valid(d) { return "selection" }
+    let text = d.text()
+    if d.undo() {
+        if !selection_is_valid(d) { return "selection after undo" }
+        if !d.redo() { return "no redo after undo" }
+        if d.text() != text { return "undo then redo changed the text" }
+        if !selection_is_valid(d) { return "selection after undo then redo" }
+    }
+    if d.redo() {
+        if !selection_is_valid(d) { return "selection after redo" }
+        if !d.undo() { return "no undo after redo" }
+        if d.text() != text { return "redo then undo changed the text" }
+        if !selection_is_valid(d) { return "selection after redo then undo" }
+    }
+    ""
+}
+
+priv fn replay_ops(initial: str, ops: Vec<Op>, count: u64) -> Document {
+    let d = Document.from_text(initial)
+    let now_ns: u64 = 0
+    for i in 0..count { apply_op(mut d, ops[i], mut now_ns) }
+    d
+}
+
+priv fn history_fault(initial: str, ops: Vec<Op>) -> str {
+    // Checking undo and redo seals the history, so each prefix gets its own replay. Otherwise
+    // coalescing would never run.
+    for k in 1..ops.len() + 1 {
+        let probe = replay_ops(initial, ops, k)
+        let fault = reversal_fault(mut probe)
+        if fault != "" { return "$fault after $k ops" }
+    }
+    let d = replay_ops(initial, ops, ops.len())
+    let last = d.text()
+    let undone: u64 = 0
+    while d.undo() { undone += 1 }
+    if d.text() != initial { return "undoing everything did not restore the original text" }
+    for _ in 0..undone {
+        if !d.redo() { return "fewer redo steps than undo steps" }
+    }
+    if d.text() == last { "" } else { "redoing everything did not restore the final text" }
+}
+
+test "undo and redo never lose text" (seed: u64) {
+    for i in 0..250 {
+        let t = std.tape.fresh(seed * 1000 + i)
+        let count = t.pick(6)
+        let initial = draw_snippet(mut t, count)
+        let ops: Vec<Op> = []
+        for _ in 0..t.pick(40) { ops.push(draw_op(mut t)) }
+        let fault = history_fault(initial, ops)
+        assert "seed $seed case $i: $fault" == "seed $seed case $i: "
+    }
+}
