@@ -1,0 +1,110 @@
+namespace files
+
+// These mount disk images, so they are slow. `hdiutil` must work for them to pass.
+
+const EXFAT: [str; 4] = ["-size", "16m", "-fs", "ExFAT"]
+/// FAT32 needs a volume larger than 32 MB.
+const FAT32: [str; 4] = ["-size", "40m", "-fs", "MS-DOS FAT32"]
+
+/// Makes a disk image in `dir`, mounts it and returns where.
+fn mount_new(dir: str, format: [str; 4]) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let args: Vec<str> = ["create", "-quiet"]
+    for a in format { args.push(a.clone()) }
+    let _ = run("/usr/bin/hdiutil", args, "$dir/disk.dmg")?
+    mount(dir)?
+}
+
+fn mount(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let at = "$dir/volume"
+    std.sys.Fs.make_dir_all(at)?
+    let _ = run("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-mountpoint", at.clone()], "$dir/disk.dmg")?
+    at
+}
+
+fn unmount(at: str) needs { std.sys.Process } {
+    try { let _ = run("/usr/bin/hdiutil", ["detach", "-quiet", "-force"], at)? } catch { _ => { let _ = dbg("could not detach the test volume") } }
+}
+
+@tag("volumes")
+@timeout(ms: 60000)
+test "save keeps the hidden flag on exfat" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let volume = mount_new(t.path(), EXFAT)?
+        defer unmount(volume)
+        let path = "$volume/hidden.md"
+        put(path, "text")?
+        let _ = run("/usr/bin/chflags", ["hidden"], path)?
+        let d = open_append(path, " more")?
+        assert d.try_save() == "saved"
+        assert run("/usr/bin/stat", ["-f", "%Sf"], path)?.contains("hidden")
+        assert get(path)? == "text more"
+    }
+}
+
+@tag("volumes")
+@timeout(ms: 60000)
+test "save as onto a file on another volume with the same inode number replaces it" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let one = t.join("one")?
+        let two = t.join("two")?
+        std.sys.Fs.create_dir(one)?
+        std.sys.Fs.create_dir(two)?
+        let made = mount_new(one, EXFAT)?
+        {
+            defer unmount(made)
+            put("$made/a.md", "mine")?
+        }
+        // An exFAT file's inode number follows where its data sits on the disk, so a copy of the
+        // image holds a file with the same number as long as neither is rewritten.
+        let _ = std.sys.Fs.copy_file("$one/disk.dmg", "$two/disk.dmg")?
+        let first = mount(one)?
+        defer unmount(first)
+        let second = mount(two)?
+        defer unmount(second)
+        let a = "$first/a.md"
+        let target = "$second/a.md"
+        assert stat(a)?.inode == stat(target)?.inode && stat(a)?.dev != stat(target)?.dev
+        let _ = run("/usr/bin/chflags", ["hidden"], target)?
+
+        let d = open_append(a, " edited")?
+        d.save_as(target)?
+        assert get(target)? == "mine edited"
+        assert !run("/usr/bin/stat", ["-f", "%Sf"], target)?.contains("hidden")
+    }
+}
+
+/// FAT32 and exFAT give an empty file a new inode number when it is renamed, so a save of empty
+/// text must not read as an outside change.
+fn save_empty_and_again(format: [str; 4]) needs { std.sys.Fs, std.sys.Env, std.sys.Process, Sys, Volume, std.r#test.Asserts } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, Failed } {
+    let t = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move t)
+    let volume = mount_new(t.path(), format)?
+    defer unmount(volume)
+    // These volumes report every dot-file as hidden.
+    for name in ["new.md", ".new.md"] {
+        let path = "$volume/$name"
+        let d = Doc { text: "" }
+        d.save_as(path)?
+        for text in ["typed\n", "", "again\n"] {
+            d.set(text)
+            assert d.try_save() == "saved"
+        }
+        assert get(path)? == "again\n"
+    }
+}
+
+@tag("volumes")
+@timeout(ms: 60000)
+test "saving again after saving an empty file on exfat succeeds" {
+    provide { std.sys.Host, Sys, Volume.Live } { save_empty_and_again(EXFAT)? }
+}
+
+@tag("volumes")
+@timeout(ms: 60000)
+test "saving again after saving an empty file on fat32 succeeds" {
+    provide { std.sys.Host, Sys, Volume.Live } { save_empty_and_again(FAT32)? }
+}

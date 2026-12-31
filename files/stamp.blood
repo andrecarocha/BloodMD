@@ -1,0 +1,50 @@
+namespace files
+
+/// The file as it was last read or written here. A different stamp later means another app wrote
+/// the file in between.
+@derive(Copy, Eq, Show)
+pub struct Stamp {
+    modified_ns: i64
+    len: u64
+    dev: u64
+    ino: u64
+}
+
+priv fn stamp_from(s: std.sys.Stat) -> Stamp {
+    Stamp { modified_ns: s.modified.ns, len: s.len, dev: s.dev, ino: s.inode }
+}
+
+/// Whether `now` is still the file this stamp describes after a restart, perhaps of the machine.
+/// The device number is left out because it can change when volumes mount in another order.
+priv fn unchanged_since_restart(then: Stamp, now: Stamp) -> bool {
+    Stamp { dev: now.dev, ..then } == now
+}
+
+/// "<mtime_ns>:<len>:<dev>:<ino>", or `None` for a file dated before 1970.
+priv fn encode_stamp(s: Stamp) -> Option<str> {
+    if s.modified_ns < 0 { return .None }
+    .Some("${s.modified_ns}:${s.len}:${s.dev}:${s.ino}")
+}
+
+priv fn decode_stamp(field: str) -> Option<Stamp> {
+    let parts = field.split(":")
+    if parts.len() != 4 { return .None }
+    try {
+        let modified = std.num.parse_u64(parts[0])?
+        if modified > std.i64.MAX.to_u64() { return .None }
+        .Some(Stamp {
+            modified_ns: modified.to_i64()
+            len: std.num.parse_u64(parts[1])?
+            dev: std.num.parse_u64(parts[2])?
+            ino: std.num.parse_u64(parts[3])?
+        })
+    } catch {
+        std.Malformed | std.Overflow => .None
+    }
+}
+
+/// Whether another app changed the file at `path` since `then`. A file that is gone or can't be
+/// checked counts as unchanged, so a save writes it again or says why it can't.
+pub fn changed(path: str, then: Stamp) -> bool needs { std.sys.Fs } {
+    try { stamp_from(stat(path)?) != then } catch { std.sys.IoError => false }
+}

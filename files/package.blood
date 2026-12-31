@@ -1,0 +1,15 @@
+/// `files`: opening, saving and crash recovery. Paths, text, stamps and version numbers go in and
+/// out; nothing here knows about the editor's document or its windows.
+Package {
+    name: "files"
+    caps: [.Fs, .Env, .Clock]
+    test_caps: [.Process]
+    ffi: Ffi {
+        symbols: ["bloodmd_files_*"]
+        macos: Link {
+            c_sources: ["files.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra"]
+            frameworks: ["CoreFoundation"]
+        }
+    }
+}

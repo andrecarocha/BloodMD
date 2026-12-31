@@ -1,0 +1,180 @@
+namespace files
+
+/// A file's text and the stamp to give back when saving it.
+pub struct Opened {
+    text: str
+    stamp: Option<Stamp>
+}
+
+/// Another app changed the file since it was opened or last saved.
+@derive(Copy, Eq, Show)
+pub struct ChangedOnDisk {}
+
+pub fn open(path: str) -> Opened needs { std.sys.Fs, Sys } fails { Failed } {
+    // Stamp before reading, so a write in between reads as a conflict at save time.
+    let stamp: Option<Stamp> = try { .Some(stamp_from(stat(path)?)) } catch { std.sys.IoError => .None }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.Malformed => fail Failed { message: "The file is not UTF-8 text" }
+        e => fail failed(e)
+    }
+    Opened { text, stamp }
+}
+
+/// Writes `text` to `path` without changing which file that path names: symlinks are followed, hard
+/// links stay shared, and the file keeps its permissions, group, extended attributes, hidden and
+/// nodump flags, creation date and, on local volumes, its ACL. Refuses when the file no longer
+/// matches `stamp`; `save_force` overwrites.
+///
+/// `stamp` moves to what was written. It can move on a failure too, when the file was partly
+/// overwritten, so the retry doesn't take that for another app's write.
+pub fn save(path: str, text: str, mut stamp: Option<Stamp>) needs { std.sys.Fs, Sys, Volume } fails { ChangedOnDisk, Failed } {
+    write_file(path, text, true, true, mut stamp)?
+}
+
+/// `save` without the outside-change check.
+pub fn save_force(path: str, text: str, mut stamp: Option<Stamp>) needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    write_unchecked(path, text, true, mut stamp)?
+}
+
+/// Like `save_force`, except that a file already at `path` which is not the one at `current` is
+/// replaced by a new file, as Save As does in other Mac apps: its hard links keep the old text and
+/// none of its metadata carries over. The save panel already asked before replacing it. The caller
+/// moves its document to `path` only if this succeeds.
+pub fn save_as(path: str, text: str, current: Option<str>, mut stamp: Option<Stamp>) needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    let keep = if current is .Some(c) { same_file(c, path) } else { false }
+    write_unchecked(path, text, keep, mut stamp)?
+}
+
+/// Whether `a` and `b` name one file, through symlinks, `..`, firmlinks or hard links. Equal
+/// resolved paths count even when the file's metadata can't be read, so that file is never replaced.
+priv fn same_file(a: str, b: str) -> bool needs { std.sys.Fs } {
+    try {
+        let real_a = std.sys.Fs.resolve(a)?
+        let real_b = std.sys.Fs.resolve(b)?
+        if real_a == real_b { return true }
+        let x = stat(real_a)?
+        let y = stat(real_b)?
+        x.dev == y.dev && x.inode == y.inode
+    } catch {
+        std.sys.IoError => false
+    }
+}
+
+priv fn write_unchecked(path: str, text: str, keep: bool, mut stamp: Option<Stamp>) needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    write_file(path, text, keep, false, mut stamp) catch {
+        // Never raised without the check, but if it were, the text was not saved.
+        ChangedOnDisk => fail Failed { message: "The file was changed by another application" }
+        Failed { message } => fail Failed { message }
+    }
+}
+
+/// A file with one link gets a complete temp file renamed over it, so a crash leaves either the old
+/// or the new text. A rename would detach a file with other hard links, so that file is overwritten
+/// in place after a complete copy of the new text is written beside it. If the overwrite fails, the
+/// copy stays and the error names it.
+///
+/// Each write updates `stamp` from the open file, since a stat of the path could see another app's
+/// later write. It is taken last because FAT32 and exFAT give an empty file a new inode number when
+/// it is renamed or its hidden flag is set.
+priv fn write_file(path: str, text: str, keep: bool, check: bool, mut stamp: Option<Stamp>) needs { std.sys.Fs, Sys, Volume } fails { ChangedOnDisk, Failed } {
+    let expected: Option<Stamp> = if check { stamp } else { .None }
+    let target = std.sys.Fs.resolve(path) catch { e => fail failed(e) }
+    let links = if keep { link_count(target)? } else { 0 }
+    let (temp, fd) = create_beside(target, links > 0)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let done = false
+    defer { if !done { remove_temp(temp, fd) } }
+
+    let raw = fd.borrow().raw_fd()
+    let local = Volume.is_local(raw)
+    let inherited = if local { Sys.take_acl(raw, temp) } else { 0 }
+    defer Sys.free_acl(inherited)
+    io(try std.sys.Fs.write_all(fd, text))?
+
+    if links > 1 {
+        io(try std.sys.Fs.sync(fd, .Stable))?
+        if is_changed(target, expected) { fail ChangedOnDisk {} }
+        overwrite_in_place(target, text, mut stamp) catch {
+            Failed { message } => {
+                done = true
+                fail Failed { message: "$message. The new text is saved in $temp" }
+            }
+        }
+        return
+    }
+
+    let flags: u32 = 0
+    let original = if links == 1 { Sys.copy_attributes(raw, target, local, mut flags) } else { 0 }
+    defer Sys.free_acl(original)
+    io(try std.sys.Fs.sync(fd, .Stable))?
+    if is_changed(target, expected) { fail ChangedOnDisk {} }
+    io(try std.sys.Fs.rename(temp, target))?
+    done = true
+    Sys.restore(raw, target, flags, if links == 1 { original } else { inherited })
+    stamp = stamp_of(fd)
+}
+
+/// How many names the file at `target` has, 0 when there is no file.
+priv fn link_count(target: str) -> u64 needs { std.sys.Fs, Sys } fails { Failed } {
+    try { std.num.max(stat(target)?.nlink, 1) } catch {
+        e => if e.kind is .NotFound { 0 } else { fail failed(e) }
+    }
+}
+
+priv fn is_changed(target: str, expected: Option<Stamp>) -> bool needs { std.sys.Fs } {
+    if expected is .Some(then) { changed(target, then) } else { false }
+}
+
+priv fn stamp_of(fd: std.os.Fd) -> Option<Stamp> needs { std.sys.Fs } {
+    try { .Some(stamp_from(std.sys.Fs.stat_fd(fd)?)) } catch { std.sys.IoError => .None }
+}
+
+priv fn overwrite_in_place(target: str, text: str, mut stamp: Option<Stamp>) needs { std.sys.Fs, Sys } fails { Failed } {
+    let fd = std.sys.Fs.open(target, .WriteOnly) catch { e => fail failed(e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    // The inode stays the same, so only the new size and time tell this write from another app's.
+    defer { if stamp_of(fd) is .Some(now) { stamp = .Some(now) } }
+    io(try std.sys.Fs.write_all(fd, text))?
+    io(try std.sys.Fs.truncate(fd, text.len()))?
+    Sys.mark_utf8(fd.borrow().raw_fd(), target)
+    io(try std.sys.Fs.sync(fd, .Stable))?
+}
+
+/// A new file beside `target`, named after it. A private one starts readable only by its owner, so
+/// the text is never exposed before the original's group and mode are copied.
+priv fn create_beside(target: str, private: bool) -> (str, std.os.Fd) needs { std.sys.Fs, Sys } fails { Failed } {
+    let name = std.path.file_name(target) ?? ""
+    let dir = std.path.parent(target) ?? "/"
+    // Short enough to leave room for the suffix within the 255-byte name limit.
+    let short = name[0..name.floor_char_boundary(std.num.min(name.len(), 192))]
+    let (pid, nonce) = std.sys.Fs.temp_seed(name)
+    let mode: u32 = if private { 384 } else { 438 }
+    for i in 0..1000 {
+        let path = std.path.join(dir, ".$short.$pid-${nonce.wrapping_add(i)}.bloodmd-tmp")
+        let opened = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)
+        match move opened {
+            .Ok(fd) => return (path, move fd)
+            .Err(e) => if !(e.kind is .Exists) { fail failed(e) }
+        }
+    }
+    fail Failed { message: "There is no free name for a temporary file in $dir" }
+}
+
+priv fn remove_temp(path: str, fd: std.os.Fd) needs { std.sys.Fs, Sys } {
+    std.sys.Fs.remove(path) catch { e => {
+        Sys.log("could not remove $path: ${e.kind}")
+        // A folder that denies deleting files keeps the temp file, so at least the text must not
+        // pile up there. Any other error may mean the path no longer names this file.
+        if e.kind is .Denied | .NotPermitted {
+            std.sys.Fs.truncate(fd, 0) catch { e => Sys.log("could not empty $path: ${e.kind}") }
+        }
+    } }
+}
+
+/// `r`'s value, with its error in words for the user.
+priv fn io<T>(move r: Result<T, std.sys.IoError>) -> T needs { Sys } fails { Failed } {
+    match move r {
+        .Ok(v) => v
+        .Err(e) => fail failed(e)
+    }
+}

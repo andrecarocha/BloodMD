@@ -1,0 +1,127 @@
+namespace files
+
+/// The pairing the app makes of a document and its file.
+struct Doc {
+    text: str
+    path: Option<str> = .None
+    recovered_from: Option<str> = .None
+    stamp: Option<Stamp> = .None
+    version: u64 = 0
+    saved: u64 = 0
+}
+
+fn Doc.open(path: str) -> Doc needs { std.sys.Fs, Sys } fails { Failed } {
+    let o = open(path)?
+    Doc { text: o.text, path: .Some(path.clone()), stamp: o.stamp }
+}
+
+fn Doc.edited(text: str) -> Doc {
+    let d = Doc { text: "" }
+    d.insert(text)
+    d
+}
+
+fn Doc.dirty(d: Doc) -> bool { d.version != d.saved }
+
+/// Types at the start.
+fn Doc.insert(mut d: Doc, text: str) { d.set("$text${d.text}") }
+
+fn Doc.append(mut d: Doc, text: str) { d.set("${d.text}$text") }
+
+fn Doc.set(mut d: Doc, text: str) {
+    d.text = text.clone()
+    d.version += 1
+}
+
+fn Doc.file(d: Doc) -> str { d.path.clone().unwrap_or("") }
+
+fn Doc.save(mut d: Doc) needs { std.sys.Fs, Sys, Volume } fails { ChangedOnDisk, Failed } {
+    let path = d.file()
+    save(path, d.text, mut d.stamp)?
+    d.saved = d.version
+}
+
+fn Doc.save_force(mut d: Doc) needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    let path = d.file()
+    save_force(path, d.text, mut d.stamp)?
+    d.saved = d.version
+}
+
+fn Doc.save_as(mut d: Doc, path: str) needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    save_as(path, d.text, d.path.clone(), mut d.stamp)?
+    d.path = .Some(path.clone())
+    d.recovered_from = .None
+    d.saved = d.version
+}
+
+/// "saved", "changed on disk", or the error's text.
+fn Doc.try_save(mut d: Doc) -> str needs { std.sys.Fs, Sys, Volume } {
+    try {
+        d.save()?
+        "saved"
+    } catch {
+        ChangedOnDisk => "changed on disk"
+        Failed { message } => message
+    }
+}
+
+fn Doc.try_save_as(mut d: Doc, path: str) -> str needs { std.sys.Fs, Sys, Volume } {
+    try {
+        d.save_as(path)?
+        "saved"
+    } catch {
+        Failed { message } => message
+    }
+}
+
+fn open_append(path: str, extra: str) -> Doc needs { std.sys.Fs, Sys } fails { Failed } {
+    let d = Doc.open(path)?
+    d.append(extra)
+    d
+}
+
+/// Writes in place, as another app might, keeping the file's inode.
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}
+
+fn get(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+fn names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [e.name.clone() for e in std.sys.Fs.list(dir)?]
+}
+
+fn modified(path: str) -> i64 needs { std.sys.Fs } fails { std.sys.IoError } { stat(path)?.modified.ns }
+
+fn set_modified(path: str, ns: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = std.sys.FileTime.At(std.time.Timestamp { ns })
+    std.sys.Fs.set_times(path, at, at)?
+}
+
+fn mode(path: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } { stat(path)?.mode.to_u32() & 4095 }
+
+fn is_link(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.lstat(path)?.kind is .Symlink }
+
+fn hard_link(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))?
+}
+
+/// Runs a system tool on `path` and returns what it printed. Fails the test when the tool fails.
+fn run(program: str, args: Vec<str>, path: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.args.push(path.clone())
+    std.sys.Process.run(c)?.stdout.trim()
+}
+
+fn chmod(arg: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = run("/bin/chmod", [arg.clone()], path)?
+}
+
+fn allow_acl(entry: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = run("/bin/chmod", ["+a", entry.clone()], path)?
+}
