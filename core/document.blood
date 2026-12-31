@@ -1,0 +1,394 @@
+/// A Markdown document: buffer, selection and history, with every editing command that needs no
+/// layout. Up, down and paging depend on wrapped lines, so they belong to the UI. Commands that
+/// change text take the current time, which only decides how typing groups into undo steps.
+namespace core
+
+pub struct Document {
+    priv buffer: Buffer = Buffer {}
+    priv selection: Selection = Selection {}
+    priv history: History = History {}
+    /// Goes up on every content change, so views can cache what they derive.
+    priv version: u64 = 0
+    priv saved_version: u64 = 0
+}
+
+pub fn Document.new() -> Document { Document {} }
+
+/// A clean document holding `text`, with the caret at the start and nothing to undo.
+pub fn Document.from_text(text: str) -> Document {
+    Document { buffer: Buffer.from_text(text) }
+}
+
+pub fn Document.buffer(d: Document) -> view Buffer { d.buffer }
+
+/// The whole text, copied.
+pub fn Document.text(d: Document) -> str { d.buffer.text() }
+
+pub fn Document.selection(d: Document) -> Selection { d.selection }
+
+pub fn Document.version(d: Document) -> u64 { d.version }
+
+pub fn Document.is_dirty(d: Document) -> bool { d.version != d.saved_version }
+
+/// Record that the text of `version` is what is on disk. Pass the version that was written, so
+/// edits made while a save ran leave the document dirty.
+pub fn Document.mark_saved(mut d: Document, version: u64) { d.saved_version = version }
+
+/// Line and column of the caret, both from 0; the column counts scalars.
+pub fn Document.cursor_position(d: Document) -> (u64, u64) {
+    let head = d.selection.head
+    let line = d.buffer.line_for_offset(head)
+    (line, d.buffer.scalar_count(Range.new(d.buffer.line_range(line).start, head)))
+}
+
+pub fn Document.selected_text(d: Document) -> str { d.buffer.slice(d.selection.range()) }
+
+pub fn Document.set_selection(mut d: Document, selection: Selection) {
+    let clipped = clip_selection(d.buffer, selection)
+    if d.selection != clipped { d.history.seal() }
+    d.selection = clipped
+}
+
+priv fn clip_selection(b: Buffer, s: Selection) -> Selection {
+    Selection { anchor: b.clip(s.anchor), head: b.clip(s.head) }
+}
+
+/// Move the caret to `at`, keeping the anchor if `extend`.
+pub fn Document.move_to(mut d: Document, at: u64, extend: bool) {
+    let anchor = if extend { d.selection.anchor } else { at }
+    d.set_selection(Selection { anchor, head: at })
+}
+
+/// Without `extend`, a selection collapses to its start.
+pub fn Document.move_left(mut d: Document, extend: bool) {
+    let sel = d.selection
+    let to = if extend || sel.is_empty() { d.buffer.prev_grapheme(sel.head) } else { sel.range().start }
+    d.move_to(to, extend)
+}
+
+/// Without `extend`, a selection collapses to its end.
+pub fn Document.move_right(mut d: Document, extend: bool) {
+    let sel = d.selection
+    let to = if extend || sel.is_empty() { d.buffer.next_grapheme(sel.head) } else { sel.range().end }
+    d.move_to(to, extend)
+}
+
+pub fn Document.move_word_left(mut d: Document, extend: bool) {
+    let to = d.buffer.prev_word(d.selection.head)
+    d.move_to(to, extend)
+}
+
+pub fn Document.move_word_right(mut d: Document, extend: bool) {
+    let to = d.buffer.next_word(d.selection.head)
+    d.move_to(to, extend)
+}
+
+priv fn line_range_at(b: Buffer, at: u64) -> Range { b.line_range(b.line_for_offset(at)) }
+
+pub fn Document.move_line_start(mut d: Document, extend: bool) {
+    let to = line_range_at(d.buffer, d.selection.head).start
+    d.move_to(to, extend)
+}
+
+pub fn Document.move_line_end(mut d: Document, extend: bool) {
+    let to = line_range_at(d.buffer, d.selection.head).end
+    d.move_to(to, extend)
+}
+
+pub fn Document.move_doc_start(mut d: Document, extend: bool) { d.move_to(0, extend) }
+
+pub fn Document.move_doc_end(mut d: Document, extend: bool) {
+    let to = d.buffer.len()
+    d.move_to(to, extend)
+}
+
+pub fn Document.select_all(mut d: Document) {
+    let head = d.buffer.len()
+    d.set_selection(Selection { anchor: 0, head })
+}
+
+/// Replace `range` with `text` and select `selection_after`: the one way text changes, apart
+/// from undo and redo. Replacing text with itself only moves the selection.
+pub fn Document.edit(
+    mut d: Document,
+    range: Range,
+    text: str,
+    kind: EditKind,
+    selection_after: Selection,
+    now_ns: u64,
+) {
+    let r = d.buffer.clip_range(range)
+    let old_text = d.buffer.replace(r, text)
+    let selection_before = d.selection
+    d.selection = clip_selection(d.buffer, selection_after)
+    if old_text == text { return }
+    d.version += 1
+    let edit = Edit { range: r, old_text, new_text: text.clone() }
+    d.history.record(move edit, kind, selection_before, d.selection, now_ns)
+}
+
+/// Replace the selection with `text`: typing, an input method's commit, or a paste.
+pub fn Document.insert(mut d: Document, text: str, now_ns: u64) {
+    let r = d.selection.range()
+    let one_scalar = !text.is_empty() && std.text.decode_char(text, 0).len == text.len()
+    let kind: EditKind = if one_scalar && text != "\n" { .Typing } else { .Other }
+    d.edit(r, text, kind, Selection.cursor(r.start + text.len()), now_ns)
+}
+
+priv fn remove_range(mut d: Document, r: Range, now_ns: u64) {
+    if !r.is_empty() { d.edit(r, "", .Deleting, Selection.cursor(r.start), now_ns) }
+}
+
+pub fn Document.backspace(mut d: Document, now_ns: u64) {
+    let sel = d.selection
+    let r = if sel.is_empty() { Range.new(d.buffer.prev_grapheme(sel.head), sel.head) } else { sel.range() }
+    remove_range(mut d, r, now_ns)
+}
+
+pub fn Document.delete(mut d: Document, now_ns: u64) {
+    let sel = d.selection
+    let r = if sel.is_empty() { Range.new(sel.head, d.buffer.next_grapheme(sel.head)) } else { sel.range() }
+    remove_range(mut d, r, now_ns)
+}
+
+pub fn Document.delete_word_left(mut d: Document, now_ns: u64) {
+    if d.selection.is_empty() { d.selection.anchor = d.buffer.prev_word(d.selection.head) }
+    d.backspace(now_ns)
+}
+
+pub fn Document.delete_to_line_start(mut d: Document, now_ns: u64) {
+    if d.selection.is_empty() { d.selection.anchor = line_range_at(d.buffer, d.selection.head).start }
+    d.backspace(now_ns)
+}
+
+/// The Enter key: it continues lists, task lists and block quotes, and ends the list on an empty
+/// item.
+pub fn Document.newline(mut d: Document, now_ns: u64) {
+    let head = d.selection.range().start
+    let line = line_range_at(d.buffer, head)
+    if d.selection.is_empty() && marker_in(d.buffer, line.start, head) is .Some(marker) {
+        if head == line.end && is_only_marker(d.buffer, Range.new(line.start, head), marker.text) {
+            d.edit(Range.new(line.start, head), "", .Other, Selection.cursor(line.start), now_ns)
+        } else {
+            d.insert("\n${marker.next}", now_ns)
+        }
+        return
+    }
+    d.insert("\n", now_ns)
+}
+
+/// The Tab key: it indents a list item or a selection over several lines, and otherwise inserts
+/// four spaces.
+pub fn Document.tab(mut d: Document, now_ns: u64) {
+    let r = d.selection.range()
+    let first = d.buffer.line_for_offset(r.start)
+    let line = d.buffer.line_range(first)
+    if first != d.buffer.line_for_offset(r.end) || marker_in(d.buffer, line.start, line.end).is_some() {
+        d.indent(false, now_ns)
+    } else {
+        d.insert("    ", now_ns)
+    }
+}
+
+/// Indent, or outdent, every line the selection touches by two spaces.
+pub fn Document.indent(mut d: Document, outdent: bool, now_ns: u64) {
+    let sel = d.selection
+    let r = sel.range()
+    let first = line_range_at(d.buffer, r.start)
+    let block = Range.new(first.start, line_range_at(d.buffer, r.end).end)
+    let text = d.buffer.slice(block)
+
+    let out = ""
+    let first_change: u64 = 0
+    let change: u64 = 0
+    let at: u64 = 0
+    while at <= text.len() {
+        let end = text.find_from("\n", at) ?? text.len()
+        let step: u64 = 2
+        if outdent {
+            step = 0
+            while step < 2 && at + step < end && text.byte(at + step) == ' ' { step += 1 }
+        } else {
+            out.push("  ")
+        }
+        let rest: view str = text[if outdent { at + step } else { at }..end]
+        out.push(rest)
+        if end < text.len() { out.push("\n") }
+        if at == 0 { first_change = step }
+        change += step
+        at = end + 1
+    }
+
+    let start = shift_offset(r.start, first_change, outdent, block.start)
+    let end = shift_offset(r.end, change, outdent, block.start)
+    let after = if sel.reversed() { Selection { anchor: end, head: start } } else { Selection { anchor: start, head: end } }
+    d.edit(block, out, .Other, after, now_ns)
+}
+
+/// `at` moved by `by`, back if `back`, but never before `floor`.
+priv fn shift_offset(at: u64, by: u64, back: bool, floor: u64) -> u64 {
+    if !back { return at + by }
+    if at >= floor + by { at - by } else { floor }
+}
+
+/// Wrap the selection in `marker` (such as `**`), or unwrap it if it already is. An empty
+/// selection gets a pair with the caret between.
+pub fn Document.toggle_wrap(mut d: Document, marker: str, now_ns: u64) {
+    let r = d.selection.range()
+    let m = marker.len()
+    let selected = d.buffer.slice(r)
+
+    let wrapped_outside = r.start >= m
+        && d.buffer.slice(Range.new(r.start - m, r.start)) == marker
+        && r.end + m <= d.buffer.len()
+        && d.buffer.slice(Range.new(r.end, r.end + m)) == marker
+    if wrapped_outside {
+        let after = Selection { anchor: r.start - m, head: r.end - m }
+        d.edit(Range.new(r.start - m, r.end + m), selected, .Other, after, now_ns)
+        return
+    }
+    if selected.len() >= 2 * m && selected.starts_with(marker) && selected.ends_with(marker) {
+        let inner = selected[m..selected.len() - m]
+        let after = Selection { anchor: r.start, head: r.start + inner.len() }
+        d.edit(r, inner, .Other, after, now_ns)
+        return
+    }
+    let after = Selection { anchor: r.start + m, head: r.end + m }
+    d.edit(r, "$marker$selected$marker", .Other, after, now_ns)
+}
+
+/// Give the caret's line heading level `level`, where 0 is a paragraph. The level it already has
+/// makes it a paragraph again.
+pub fn Document.set_heading(mut d: Document, level: u64, now_ns: u64) {
+    let head = d.selection.head
+    let r = line_range_at(d.buffer, head)
+    let line = d.buffer.slice(r)
+    let hashes = line.skip_bytes(0) { c => c == '#' }
+    let is_heading = hashes > 0 && (hashes == line.len() || line.byte(hashes) == ' ')
+    let current = if is_heading { hashes } else { 0 }
+    let body_at = if is_heading { skip_unicode_space(line, hashes) } else { 0 }
+    let body: view str = line[body_at..]
+
+    let wanted = if level == current { 0 } else { std.num.min(level, 6) }
+    let prefix = if wanted == 0 { "" } else { "${std.text.repeat("#", wanted)} " }
+    let body_start = r.start + body_at
+    let column = if head > body_start { std.num.min(head - body_start, body.len()) } else { 0 }
+    let new_line = join_text(prefix, body)
+    d.edit(r, new_line, .Other, Selection.cursor(r.start + prefix.len() + column), now_ns)
+}
+
+/// Make the selection a link's text and put the caret where its URL goes.
+pub fn Document.insert_link(mut d: Document, now_ns: u64) {
+    let r = d.selection.range()
+    let link = "[${d.buffer.slice(r)}]()"
+    d.edit(r, link, .Other, Selection.cursor(r.start + link.len() - 1), now_ns)
+}
+
+/// Take back the last step. False when there is none.
+pub fn Document.undo(mut d: Document) -> bool {
+    let .Some(tx) = d.history.pop_undo() else { return false }
+    let i = tx.edits.len()
+    while i > 0 {
+        i -= 1
+        let _ = d.buffer.replace(tx.edits[i].new_range(), tx.edits[i].old_text)
+    }
+    d.selection = tx.selection_before
+    d.version += 1
+    true
+}
+
+/// Do the last undone step again. False when there is none.
+pub fn Document.redo(mut d: Document) -> bool {
+    let .Some(tx) = d.history.pop_redo() else { return false }
+    for e in tx.edits {
+        let _ = d.buffer.replace(e.range, e.new_text)
+    }
+    d.selection = tx.selection_after
+    d.version += 1
+    true
+}
+
+pub fn Document.can_undo(d: Document) -> bool { d.history.can_undo() }
+
+pub fn Document.can_redo(d: Document) -> bool { d.history.can_redo() }
+
+@derive(Eq, Show)
+priv struct ListMarker {
+    /// The marker on this line, with its indentation.
+    text: str
+    /// The marker that starts the next line.
+    next: str
+}
+
+/// Longest marker after the indentation: nine digits, a delimiter and a space.
+priv const MARKER_MAX: u64 = 11
+
+/// The list marker that starts `b[start..end]`, read without copying the rest of a long line.
+priv fn marker_in(b: Buffer, start: u64, end: u64) -> Option<ListMarker> {
+    let span: u64 = 64
+    loop {
+        let stop = if end - start > span { start + span } else { end }
+        let text = b.slice(Range.new(start, stop))
+        if stop == end || marker_indent(text) + MARKER_MAX <= text.len() { return list_marker(text) }
+        span *= 4
+    }
+}
+
+/// Whether `line` holds `marker` and otherwise only trailing whitespace.
+priv fn is_only_marker(b: Buffer, line: Range, marker: str) -> bool {
+    let near = b.slice(Range.new(line.start, std.num.min(line.start + marker.len() + 16, line.end)))
+    let bare = len_without_trailing_space(marker)
+    let same = len_without_trailing_space(near) == bare && near.starts_with(marker[0..bare])
+    same && (near.len() == line.len() || len_without_trailing_space(b.slice(line)) == bare)
+}
+
+priv fn marker_indent(s: str) -> u64 { s.skip_bytes(0) { c => c == ' ' || c == '\t' } }
+
+/// The list, task or quote marker at the start of `line`.
+priv fn list_marker(line: str) -> Option<ListMarker> {
+    let at = marker_indent(line)
+    let indent: view str = line[0..at]
+    if line.matches_at(at, "> ") { return .Some(ListMarker { text: "$indent> ", next: "$indent> " }) }
+
+    for bullet in ["- ", "* ", "+ "] {
+        if !line.matches_at(at, bullet) { continue }
+        for task in ["[ ] ", "[x] ", "[X] "] {
+            if line.matches_at(at + 2, task) {
+                return .Some(ListMarker { text: "$indent$bullet$task", next: "$indent$bullet[ ] " })
+            }
+        }
+        return .Some(ListMarker { text: "$indent$bullet", next: "$indent$bullet" })
+    }
+
+    let digits_end = line.skip_bytes(at) { c => std.text.is_ascii_digit(c) }
+    if digits_end == at || digits_end - at > 9 { return .None }
+    for delim in [". ", ") "] {
+        if line.matches_at(digits_end, delim) {
+            let n = std.num.parse_u64(line[at..digits_end]) ?? 0
+            return .Some(ListMarker { text: "$indent$n$delim", next: "$indent${n + 1}$delim" })
+        }
+    }
+    .None
+}
+
+/// Past the Unicode whitespace at `from`; `std.text.trim_start` only knows ASCII.
+priv fn skip_unicode_space(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let c = std.text.decode_char(s, i)
+        if !std.text.is_whitespace(c.c) { break }
+        i += c.len
+    }
+    i
+}
+
+/// Length of `s` without its trailing Unicode whitespace.
+priv fn len_without_trailing_space(s: str) -> u64 {
+    let end = s.len()
+    while end > 0 {
+        let at = s.floor_char_boundary(end - 1)
+        if !std.text.is_whitespace(std.text.decode_char(s, at).c) { break }
+        end = at
+    }
+    end
+}
