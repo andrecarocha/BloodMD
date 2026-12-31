@@ -1,0 +1,125 @@
+namespace core
+
+priv fn matched_texts(text: str, query: str) -> Vec<str> {
+    let b = Buffer.from_text(text)
+    [b.slice(r) for r in Matches.find(b, query).ranges]
+}
+
+priv fn matched_ranges(text: str, query: str) -> Vec<Range> { Matches.find(Buffer.from_text(text), query).ranges.clone() }
+
+priv fn ranges_of(pairs: Vec<(u64, u64)>) -> Vec<Range> { [Range.new(p.0, p.1) for p in pairs] }
+
+test "ignores case both ways" {
+    assert matched_ranges("Tern tern TERN tErN", "tern") == ranges_of([(0, 4), (5, 9), (10, 14), (15, 19)])
+    assert matched_texts("Tern tern TERN", "TeRn") == ["Tern", "tern", "TERN"]
+}
+
+test "an empty or missing query matches nothing" {
+    assert matched_ranges("text", "").is_empty()
+    assert matched_ranges("text", "absent").is_empty()
+    assert matched_ranges("", "a").is_empty()
+}
+
+test "matches do not overlap" { assert matched_ranges("aaaaa", "aa") == ranges_of([(0, 2), (2, 4)]) }
+
+test "finds matches across chunk boundaries" {
+    let text = ""
+    for i in 0..4000 { text.push("word$i ") }
+    let b = Buffer.from_text(text)
+    assert b.chunk_count() > 10
+    let straddling: u64 = 0
+    let boundary: u64 = 0
+    for ix in 0..b.chunk_count() - 1 {
+        boundary += b.chunk(ix).len()
+        let start = boundary
+        while start > 0 && text.byte(start - 1) != ' ' { start -= 1 }
+        let end = text.find_from(" ", boundary)?
+        if start == boundary || end == boundary { continue }
+        let m = Matches.find(b, std.text.upper(text[start..end]))
+        assert m.index_of(Range.new(start, end)).is_some()
+        straddling += 1
+    }
+    assert straddling > 0
+}
+
+test "offsets stay on scalar boundaries in multibyte text" {
+    let text = "café 👍🏽 CAFÉ naïve NAÏVE"
+    assert matched_texts(text, "Café") == ["café", "CAFÉ"]
+    assert matched_texts(text, "naïve") == ["naïve", "NAÏVE"]
+    assert matched_texts(text, "👍🏽") == ["👍🏽"]
+    assert matched_ranges(text, "café") == ranges_of([(0, 5), (15, 20)])
+}
+
+test "folds that change byte length map back to whole scalars" {
+    // "ẞ" (3 bytes) folds to "ß" (2), the Kelvin sign (3) to "k" (1) and "İ" (2) to "i̇" (3).
+    assert matched_texts("GROẞ groß Groß", "groß") == ["GROẞ", "groß", "Groß"]
+    assert matched_ranges("GROẞ groß", "GROSS").is_empty()
+    assert matched_texts("5 \u{212A} and 5 k", "5 k") == ["5 \u{212A}", "5 k"]
+    assert matched_texts("İstanbul İSTANBUL", "İstanbul") == ["İstanbul", "İSTANBUL"]
+    assert matched_texts("İz", "i") == ["İ"]
+    assert matched_ranges("ẞ İ ẞ x", "x") == ranges_of([(11, 12)])
+}
+
+test "matches start and end between graphemes" {
+    assert matched_ranges("cafe\u{301} cafe cafe", "cafe") == ranges_of([(7, 11), (12, 16)])
+    assert matched_texts("cafe\u{301}", "CAFE\u{301}") == ["cafe\u{301}"]
+    assert matched_texts("👍🏽 👍", "👍") == ["👍"]
+    assert matched_ranges("👨\u{200d}👩\u{200d}👧", "👩").is_empty()
+    // Flags pair regional indicators from the start of the run: 🇺🇸 then 🇸🇸.
+    assert matched_ranges("🇺🇸🇸🇸 🇸🇸", "🇸🇸") == ranges_of([(8, 16), (17, 25)])
+    assert matched_ranges("🇺🇸🇸🇪", "🇸🇸").is_empty()
+    assert matched_ranges("a\r\nb", "\r").is_empty()
+    assert matched_ranges("a\r\nb a\r\n", "A\r\n") == ranges_of([(0, 3), (5, 8)])
+}
+
+test "folds to several scalars never make matches overlap" {
+    // Both folded matches map back onto the same middle "İ".
+    let r = matched_ranges("İAİAİ", "\u{307}ai")
+    assert !r.is_empty()
+    for i in 1..r.len() { assert r[i - 1].end <= r[i].start }
+}
+
+test "final sigma matches the other sigmas" {
+    assert matched_texts("ΟΔΟΣ οδος", "οδοσ") == ["ΟΔΟΣ", "οδος"]
+    assert matched_texts("ΟΔΟΣ οδος", "ΟΔΟΣ") == ["ΟΔΟΣ", "οδος"]
+}
+
+test "next and previous wrap around" {
+    let m = Matches.find(Buffer.from_text("ab ab ab"), "ab")
+    assert m.next(0) == .Some(0)
+    assert m.next(1) == .Some(1)
+    assert m.next(7) == .Some(0)
+    assert m.previous(8) == .Some(2)
+    assert m.previous(5) == .Some(1)
+    assert m.previous(4) == .Some(0)
+    assert m.previous(1) == .Some(2)
+    let none = Matches.find(Buffer.from_text("ab"), "x")
+    assert none.next(0).is_none() && none.previous(0).is_none()
+}
+
+test "index_of needs the exact range" {
+    let m = Matches.find(Buffer.from_text("ab ab"), "ab")
+    assert m.index_of(Range.new(3, 5)) == .Some(1)
+    assert m.index_of(Range.new(3, 4)).is_none()
+    assert m.index_of(Range.new(2, 2)).is_none()
+}
+
+test "overlapping returns the matches that touch a range" {
+    let m = Matches.find(Buffer.from_text("ab\nxab ab\nab"), "ab")
+    assert m.overlapping(Range.new(3, 9)).to_vec() == ranges_of([(4, 6), (7, 9)])
+    assert m.overlapping(Range.new(5, 8)).to_vec() == ranges_of([(4, 6), (7, 9)])
+    assert m.overlapping(Range.new(2, 4)).is_empty()
+    assert m.overlapping(Range.new(6, 6)).is_empty()
+}
+
+test "the label counts matches and names the selected one" {
+    let b = Buffer.from_text("ab ab ab")
+    let m = Matches.find(b, "ab")
+    assert m.label(Range.new(3, 5)) == "2 of 3"
+    assert m.label(Range.new(0, 0)) == "3 matches"
+    assert Matches.find(b, "ab a").label(Range.new(0, 0)) == "1 match"
+    assert Matches.find(b, "x").label(Range.new(0, 0)) == "No matches"
+    let many = Matches.find(Buffer.from_text(std.text.repeat("a", 12_345)), "a")
+    assert many.label(Range.new(1233, 1234)) == "1,234 of 12,345"
+    assert many.label(Range.new(0, 2)) == "12,345 matches"
+}
