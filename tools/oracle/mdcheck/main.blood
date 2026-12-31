@@ -1,0 +1,56 @@
+/// Runs the Blood analysis for `bloodmd-oracle`.
+namespace mdcheck
+
+/// Without arguments, answers each `LEN\nBYTES` frame on stdin with the dump of its text, framed
+/// the same way. With `bench FILE...`, times `analyze` on each file.
+fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "bench" {
+        for i in 1..args.len() { bench(args[i])? }
+        return
+    }
+    let input = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        let line = std.bytes.find_byte(input, at, input.len(), '\n')
+        while line == input.len() {
+            if std.sys.Stdio.read_in(mut input)? == 0 { return }
+            line = std.bytes.find_byte(input, at, input.len(), '\n')
+        }
+        let size: u64 = 0
+        for i in at..line { size = size * 10 + (input.byte(i) - '0').to_u64() }
+        let end = line + 1 + size
+        while input.len() < end { if std.sys.Stdio.read_in(mut input)? == 0 { return } }
+        let text = input.view_of()[line + 1..end].to_str()?
+        let reply = core.dump_markdown(text)
+        std.sys.Stdio.write_out("${reply.len()}\n$reply")?
+        at = end
+        if at == input.len() {
+            input.clear()
+            at = 0
+        }
+    }
+}
+
+priv const SAMPLES: u64 = 41
+
+priv fn bench(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let samples: Vec<u64> = []
+    for _ in 0..SAMPLES {
+        let started = std.perf.now_ns()
+        std.u64.black_box(count_spans(text))
+        samples.push(std.perf.now_ns() - started)
+    }
+    samples.sort_unstable()
+    let median = samples[SAMPLES / 2] / 1000
+    let least = samples[0] / 1000
+    std.sys.Stdio.write_out("$path: ${text.len()} bytes, analyze median $median us, min $least us\n")?
+}
+
+/// Frees the result too, as the timed Rust call does.
+@inline(never)
+priv fn count_spans(text: str) -> u64 {
+    let (spans, _) = core.analyze(text)
+    spans.len()
+}

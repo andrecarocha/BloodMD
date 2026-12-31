@@ -8,7 +8,9 @@ same text for the same document.
 - `./fuzz.sh [DOCS] [SECONDS] [SEED]` builds both sides, runs random documents through them and
   shrinks what differs. It stops after 45 seconds unless told otherwise.
 - `./bench.sh` times both on 100 KB and 1 MB documents.
-- `bloodmd-oracle tables TABLES_RS` writes `core/commonmark/unicode_data.blood` from the
-  `src/tables.rs` of the pinned unicode-segmentation.
+- `bloodmd-oracle tables` prints `core/commonmark/unicode_data.blood`, probed from the crates Tern
+  uses.
+
+The Blood side is `mdcheck/`, a program that prints `core.dump_markdown` of each document it gets.
 
 Versions are pinned to Tern's lock file, because they decide the output.

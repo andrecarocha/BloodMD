@@ -15,7 +15,7 @@ const USAGE: &str = "usage:
   bloodmd-oracle fuzz PROGRAM CORPUS [DOCS] [SECONDS] [SEED]
   bloodmd-oracle bench FILE...
   bloodmd-oracle sample BYTES
-  bloodmd-oracle tables UNICODE_SEGMENTATION_TABLES_RS";
+  bloodmd-oracle tables";
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -63,7 +63,7 @@ fn main() -> ExitCode {
             }
         }
         ["sample", bytes] => print!("{}", bench::sample(bytes.parse().expect("a number"))),
-        ["tables", source] => print!("{}", tables::unicode_data(&read(Path::new(source)))),
+        ["tables"] => print!("{}", tables::unicode_data()),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

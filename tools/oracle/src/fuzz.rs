@@ -216,6 +216,41 @@ fn chars(rng: &mut Rng, most: usize) -> String {
     (0..1 + rng.below(most)).map(|_| rng.pick(CHARS)).collect()
 }
 
+/// Characters from a handful of kinds, which meet far more often than out of the whole set.
+fn few_chars(rng: &mut Rng) -> String {
+    let set: Vec<&str> = (0..2 + rng.below(6)).map(|_| rng.pick(CHARS)).chain(["\n"]).collect();
+    (0..1 + rng.below(60)).map(|_| rng.pick(&set)).collect()
+}
+
+/// Prefix bytes around code spans and inline HTML, whose lines can align in many ways.
+fn prefixes(rng: &mut Rng) -> String {
+    const SET: &[&str] = &[" ", " ", "  ", "    ", "\t", ">", ">", "> ", "\n", "\n>", "\r\n", "a"];
+    let open = rng.pick(&["`", "``", "<b ", "<b c='", "<!-- "]);
+    let close = match open {
+        "<b " => ">",
+        "<b c='" => "'>",
+        "<!-- " => "-->",
+        ticks => ticks,
+    };
+    let middle: String = (0..1 + rng.below(20)).map(|_| rng.pick(SET)).collect();
+    format!("{}x {open}{middle}{close} y\n", rng.pick(&["", "> ", "> > ", "- ", "- > "]))
+}
+
+/// Delimiters, labels and words made of characters from all of Unicode.
+fn unicode(rng: &mut Rng) -> String {
+    const MARKS: &[&str] = &["*", "**", "_", "~~", " ", "a", "1", ".", "'", "\n", "[", "]", "]: /u\n"];
+    const ENDS: &[usize] = &[0x100, 0x3000, 0x3000, 0x10000, 0x20000, 0x110000];
+    (0..1 + rng.below(20))
+        .map(|_| {
+            if rng.below(2) == 0 {
+                return rng.pick(MARKS).to_string();
+            }
+            let end = ENDS[rng.below(ENDS.len())];
+            char::from_u32(rng.below(end) as u32).map_or(String::new(), String::from)
+        })
+        .collect()
+}
+
 /// A fragment document with a few characters inserted or removed.
 fn mutated(rng: &mut Rng, corpus: &[&str]) -> String {
     let mut text = fragments(rng, corpus);
@@ -236,11 +271,14 @@ fn mutated(rng: &mut Rng, corpus: &[&str]) -> String {
 }
 
 fn document(rng: &mut Rng, i: usize, corpus: &[&str]) -> String {
-    match i % 5 {
+    match i % 8 {
         0 => fragments(rng, corpus),
         1 => chars(rng, 24),
         2 => mutated(rng, corpus),
         3 => chars(rng, 80),
+        4 => few_chars(rng),
+        5 => prefixes(rng),
+        6 => unicode(rng),
         _ => lines(rng),
     }
 }
