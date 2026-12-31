@@ -207,3 +207,50 @@ test "deleting a word or back to the line start" {
 test "the caret's column counts scalars" {
     assert doc_at("x\naé👍🏽b", 13).cursor_position() == (1, 4)
 }
+
+priv fn edited(text: str, anchor: u64, head: u64, f: (mut Document) -> ()) -> (str, u64, u64) {
+    let d = Document.from_text(text)
+    d.set_selection(Selection { anchor, head })
+    f(mut d)
+    (d.text(), d.selection().anchor, d.selection().head)
+}
+
+test "Delete removes what follows the caret" {
+    assert edited("a👍🏽b", 1, 1, { mut d => d.delete(0) }) == ("ab", 1, 1)
+    assert edited("a\nb", 1, 1, { mut d => d.delete(0) }) == ("ab", 1, 1)
+}
+
+test "indenting keeps the selection and its direction" {
+    assert edited("- a\n- b", 7, 2, { mut d => d.indent(false, 0) }) == ("  - a\n  - b", 11, 4)
+    assert edited("  - a", 5, 5, { mut d => d.indent(true, 0) }) == ("- a", 3, 3)
+    assert edited("one\ntwo", 1, 6, { mut d => d.tab(0) }) == ("  one\n  two", 3, 10)
+}
+
+test "headings stop at six, and a line of only marks is one" {
+    assert edited("a", 0, 0, { mut d => d.set_heading(9, 0) }).0 == "###### a"
+    assert edited("##", 2, 2, { mut d => d.set_heading(1, 0) }).0 == "# "
+}
+
+test "newline keeps an empty item with text after the caret, and never continues over a selection" {
+    assert edited("- a", 2, 2, { mut d => d.newline(0) }).0 == "- \n- a"
+    assert edited("- ab", 3, 4, { mut d => d.newline(0) }).0 == "- a\n"
+}
+
+test "any one character joins a typing step, but a new line starts its own" {
+    let d = Document.new()
+    type_at(mut d, "é", 0)
+    type_at(mut d, "👍", 0)
+    type_at(mut d, "\n", 0)
+    type_at(mut d, "a", 0)
+    assert d.undo() && d.text() == "é👍\n" && d.undo() && d.text() == "é👍"
+    assert d.undo() && d.text() == ""
+}
+
+test "typing after an undo is a step of its own" {
+    let d = Document.new()
+    type_at(mut d, "a", 0)
+    d.edit(Range.new(1, 1), "bc", .Other, Selection.cursor(3), 0)
+    assert d.undo() && d.text() == "a"
+    type_at(mut d, "d", 0)
+    assert d.undo() && d.text() == "a"
+}

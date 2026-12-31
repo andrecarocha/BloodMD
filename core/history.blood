@@ -42,8 +42,6 @@ pub struct History {
     priv sealed: bool = false
 }
 
-pub fn History.new() -> History { History {} }
-
 pub fn History.record(
     mut h: History,
     move edit: Edit,

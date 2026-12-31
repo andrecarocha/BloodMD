@@ -123,3 +123,10 @@ test "the label counts matches and names the selected one" {
     assert many.label(Range.new(1233, 1234)) == "1,234 of 12,345"
     assert many.label(Range.new(0, 2)) == "12,345 matches"
 }
+
+test "a document that is one long grapheme is searched quickly" {
+    // Looking back from every match would take minutes here.
+    assert Matches.find(Buffer.from_text("\u{301}".repeat(100_000)), "\u{301}").len() == 0
+    assert Matches.find(Buffer.from_text("👩\u{200d}".repeat(50_000)), "👩").len() == 0
+    assert Matches.find(Buffer.from_text("🇺🇸".repeat(20_000)), "🇺🇸").len() == 20_000
+}

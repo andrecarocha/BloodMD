@@ -119,7 +119,6 @@ priv const SYNTAX: u64 = 14
 priv const LIST_MARKER: u64 = 15
 priv const HTML: u64 = 16
 priv const META: u64 = 17
-priv const STYLE_BITS: u64 = 18
 
 /// Overlapping styled ranges as their two ends: `offset << 6 | style bit << 1 | ends`.
 priv struct Layers {
