@@ -96,6 +96,20 @@ test "malformed snapshots are ignored and kept and temps are swept" {
     }
 }
 
+test "text comes back when its file is dated before 1970" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("old.md")?
+        put(file, "on disk")?
+        set_modified(file, -1_000_000_000_000)?
+        let _ = crash(dir, open_insert(file, "x ")?)?
+        let r = relaunch(dir)?
+        assert r.skipped == 0 && r.recovered.len() == 1 && r.recovered[0].text == "x on disk"
+    }
+}
+
 /// The current folder was deleted.
 layer Fs.NoHere: std.sys.Fs needs { std.sys.Fs } {
     fn resolve(path: str) -> str fails { std.sys.IoError } {

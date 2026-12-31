@@ -80,7 +80,7 @@ priv fn encode_head(d: Draft) -> str needs { std.sys.Fs } {
     // `decode` refuses a relative path, which is left when the current folder is gone. Text without its
     // path is better than none.
     if !std.path.is_abs(path) { path = "" }
-    let binding: Option<Binding> = if d.path.is_some() { binding_of(path, d.stamp) } else { .None }
+    let binding: Option<Binding> = if d.path.is_some() && !path.is_empty() { binding_of(path, d.stamp) } else { .None }
     "$MAGIC${path.len()} ${d.text.len()} ${encode_binding(binding)}\n$path"
 }
 
