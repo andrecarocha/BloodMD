@@ -450,6 +450,20 @@ test "save as through a dangling symlink creates the target and keeps the link" 
     }
 }
 
+test "opening a path with no file makes an empty one that saves without asking" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("new.md")?
+        let made = open_or_create(path)?
+        assert made.text == "" && get(path)? == ""
+        let stamp = made.stamp
+        save(path, "text", mut stamp)?
+        assert get(path)? == "text" && open_or_create(path)?.text == "text"
+        assert (try open_or_create(t.join("no folder/new.md")?)) is .Err(_)
+    }
+}
+
 test "opening says in words why it can't" {
     provide { std.sys.Host, Sys, Volume.Live } {
         let t = std.r#test.TempDir.new()?

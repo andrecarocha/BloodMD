@@ -302,13 +302,12 @@ priv fn open_private(path: str, how: std.sys.OpenHow) -> std.os.Fd needs { std.s
 priv fn make_private_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let OWNER_ONLY: u32 = 448
     let made = try std.sys.Fs.create_dir_mode(dir, OWNER_ONLY)
-    let .Err(e) = made else { return }
-    if e.kind is .NotFound {
+    if made is .Err(e) && e.kind is .NotFound {
         make_private_dir(std.path.parent(dir) ?? { fail e.clone() })?
-        std.sys.Fs.create_dir_mode(dir, OWNER_ONLY)?
-    } else {
-        if !(stat(dir)?.kind is .Dir) { fail e.clone() }
+        made = try std.sys.Fs.create_dir_mode(dir, OWNER_ONLY)
     }
+    // Another BloodMD may have made it first.
+    if made is .Err(e) { if !(stat(dir)?.kind is .Dir) { fail e.clone() } }
 }
 
 priv fn remove_if_there(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {

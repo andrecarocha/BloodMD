@@ -20,6 +20,15 @@ pub fn open(path: str) -> Opened needs { std.sys.Fs, Sys } fails { Failed } {
     Opened { text, stamp }
 }
 
+/// `open`, but a path with no file gets a new empty one.
+pub fn open_or_create(path: str) -> Opened needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    let missing = try { let _ = stat(path)?; false } catch { e => e.kind is .NotFound }
+    if !missing { return open(path)? }
+    let stamp: Option<Stamp> = .None
+    save_as(path, "", .None, mut stamp)?
+    Opened { text: "", stamp }
+}
+
 /// Writes `text` to `path` without changing which file that path names: symlinks are followed, hard
 /// links stay shared, and the file keeps its permissions, group, extended attributes, hidden and
 /// nodump flags, creation date and, on local volumes, its ACL. Refuses when the file no longer
