@@ -1,0 +1,101 @@
+namespace files
+
+/// A document's unsaved text at one version, to write as its recovery snapshot.
+pub struct Draft {
+    slot: Slot
+    /// The document's version, which goes up by at least one with every change.
+    version: u64
+    text: str
+    /// The file that saving writes, if there is one.
+    path: Option<str> = .None
+    /// For a recovered copy with no `path`: the file it came from.
+    recovered_from: Option<str> = .None
+    /// The file at `path` as the document last read or wrote it.
+    stamp: Option<Stamp> = .None
+}
+
+/// How a snapshot binds its document to the file again at launch. It comes from the stamp the
+/// document took when it last opened or saved the file, never from the file as the snapshot found
+/// it: a change another app made before the crash would then pass for the document's own file, and
+/// the first save after recovery would overwrite it without asking.
+@derive(Copy, Eq, Show)
+priv enum Binding {
+    /// Bind if the file is still the one the document last read or wrote.
+    File(Stamp)
+    /// The file was gone when the snapshot was taken. Bind if it still is, since a save then writes
+    /// it again, as it would have before the crash. The stamp goes with it, so a file that appears
+    /// later is a change.
+    Missing(Option<Stamp>)
+}
+
+/// `None` when the file can't be checked or the document has no stamp: the snapshot then never
+/// binds. Only the file's existence is read here.
+priv fn binding_of(path: str, stamp: Option<Stamp>) -> Option<Binding> needs { std.sys.Fs } {
+    try {
+        let _ = stat(path)?
+        if stamp is .Some(s) { .Some(.File(s)) } else { .None }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .Some(.Missing(stamp)) } else { .None }
+    }
+}
+
+priv fn encode_binding(b: Option<Binding>) -> str {
+    match b {
+        .None => "-"
+        .Some(.File(s)) => encode_stamp(s) ?? "-"
+        .Some(.Missing(.None)) => "missing"
+        .Some(.Missing(.Some(s))) => if encode_stamp(s) is .Some(stamp) { "missing:$stamp" } else { "missing" }
+    }
+}
+
+/// The outer `None` is a field that isn't a binding; the inner one never binds.
+priv fn decode_binding(field: str) -> Option<Option<Binding>> {
+    if field == "-" { return .Some(.None) }
+    if field == "missing" { return .Some(.Some(.Missing(.None))) }
+    let missing = field.starts_with("missing:")
+    let start = if missing { "missing:".len() } else { 0 }
+    let .Some(s) = decode_stamp(field[start..]) else { return .None }
+    .Some(.Some(if missing { Binding.Missing(.Some(s)) } else { Binding.File(s) }))
+}
+
+/// The contents of one snapshot file.
+priv struct Snapshot {
+    path: Option<str>
+    /// `None`: never bind to `path` (Untitled, a recovered copy, or a file that couldn't be checked).
+    binding: Option<Binding>
+    text: str
+}
+
+priv const MAGIC: str = "bloodmd-recovery 1\n"
+
+/// What comes before the text in a snapshot file: `MAGIC`, then "<path_len> <text_len> <binding>\n",
+/// then the path (empty for Untitled). The lengths are decimal byte counts, and the binding is `-`
+/// (never bind), a stamp, or `missing` optionally followed by ":<stamp>". Length prefixes need no
+/// escaping, since macOS file names can hold newlines, and the exact total rejects a torn file.
+priv fn encode_head(d: Draft) -> str needs { std.sys.Fs } {
+    let path = match (d.path, d.recovered_from) {
+        (.Some(p), _) | (.None, .Some(p)) => absolute(p)
+        (.None, .None) => ""
+    }
+    let binding: Option<Binding> = if d.path.is_some() { binding_of(path, d.stamp) } else { .None }
+    "$MAGIC${path.len()} ${d.text.len()} ${encode_binding(binding)}\n$path"
+}
+
+priv fn decode(bytes: [u8]) -> Option<Snapshot> {
+    let .Some(all) = text_of(bytes) else { return .None }
+    if !all.starts_with(MAGIC) { return .None }
+    let end = all.find_from("\n", MAGIC.len()) catch { std.NotFound => return .None }
+    let head = all[MAGIC.len()..end].clone().split(" ")
+    if head.len() != 3 { return .None }
+    let .Some(binding) = decode_binding(head[2]) else { return .None }
+    let (path_len, text_len) = try { (std.num.parse_u64(head[0])?, std.num.parse_u64(head[1])?) } catch {
+        std.Malformed | std.Overflow => return .None
+    }
+    let start = end + 1
+    let rest = all.len() - start
+    if path_len > rest || rest - path_len != text_len || !all.is_char_boundary(start + path_len) { return .None }
+    let path = all[start..start + path_len].clone()
+    if !path.is_empty() && !std.path.is_abs(path) { return .None }
+    let text = all[start + path_len..].clone()
+    .Some(Snapshot { path: if path.is_empty() { .None } else { .Some(path) }, binding, text })
+}

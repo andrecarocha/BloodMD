@@ -1,0 +1,326 @@
+namespace files
+
+test "save keeps the file mode" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for bits in ["600", "755", "1644"] {
+            let path = t.join("$bits.md")?
+            put(path, "text")?
+            chmod(bits, path)?
+            let before = mode(path)?
+            let d = open_append(path, " more")?
+            assert d.try_save() == "saved"
+            assert mode(path)? == before
+            assert get(path)? == "text more"
+        }
+    }
+}
+
+test "save keeps xattrs and creation date and bumps the modified time" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("tagged.md")?
+        put(path, "text")?
+        let _ = run("/usr/bin/xattr", ["-w", "com.example.note", "keep me"], path)?
+        // Setting an older modification time moves the creation date back with it.
+        let _ = run("/usr/bin/touch", ["-t", "202001021000.00"], path)?
+        let old = run("/usr/bin/stat", ["-f", "%B %m"], path)?
+        let created = old.split(" ")
+        assert created[0] == created[1]
+
+        let d = open_append(path, " more")?
+        assert d.try_save() == "saved"
+
+        assert run("/usr/bin/xattr", ["-p", "com.example.note"], path)? == "keep me"
+        let now = run("/usr/bin/stat", ["-f", "%B %m"], path)?.split(" ")
+        assert now[0] == created[0]
+        assert now[1] != created[1]
+        assert get(path)? == "text more"
+    }
+}
+
+test "save keeps the hidden and nodump flags" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("hidden.md")?
+        put(path, "text")?
+        let _ = run("/usr/bin/chflags", ["hidden,nodump"], path)?
+        let d = open_append(path, " more")?
+        assert d.try_save() == "saved"
+        let flags = run("/usr/bin/stat", ["-f", "%Sf"], path)?
+        assert flags.contains("hidden") && flags.contains("nodump")
+        assert get(path)? == "text more"
+    }
+}
+
+test "save of a hidden file keeps the document id Finder and apps find it by" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("hidden.md")?
+        put(path, "text")?
+        let _ = run("/usr/bin/python3", ["-c", "import os,stat,sys; os.chflags(sys.argv[1], 0x40 | stat.UF_HIDDEN)"], path)?
+        let id = document_id(path)?
+        assert id != "0"
+        let d = open_append(path, " more")?
+        assert d.try_save() == "saved"
+        assert document_id(path)? == id
+        assert run("/usr/bin/stat", ["-f", "%Sf"], path)?.contains("hidden")
+    }
+}
+
+test "save marks a file tagged with an old encoding as utf-8" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let read_only = t.join("read-only.md")?
+        for name in ["single.md", "read-only.md", "linked.md", "untagged.md"] {
+            let path = t.join(name)?
+            put(path, "plain")?
+        }
+        hard_link(t.join("linked.md")?, t.join("link.md")?)?
+        for name in ["single.md", "read-only.md", "linked.md"] {
+            let path = t.join(name)?
+            let _ = run("/usr/bin/xattr", ["-w", "com.apple.TextEncoding", "macintosh;0"], path)?
+        }
+        chmod("444", read_only)?
+        for name in ["single.md", "read-only.md", "linked.md", "untagged.md"] {
+            let path = t.join(name)?
+            let d = open_append(path, " café")?
+            assert d.try_save() == "saved"
+            assert get(path)? == "plain café"
+        }
+        assert mode(read_only)? == 292
+        for name in ["single.md", "read-only.md", "linked.md"] {
+            let path = t.join(name)?
+            assert run("/usr/bin/xattr", ["-p", "com.apple.TextEncoding"], path)? == "utf-8;134217984"
+        }
+        assert !run("/usr/bin/xattr", [], t.join("untagged.md")?)?.contains("TextEncoding")
+    }
+}
+
+test "save keeps the group" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("shared.md")?
+        put(path, "text")?
+        let own = run("/usr/bin/stat", ["-f", "%g"], path)?
+        let moved = false
+        for gid in run("/usr/bin/id", [], "-G")?.split(" ") {
+            if gid == own || moved { continue }
+            moved = try { let _ = run("/usr/bin/chgrp", [gid.clone()], path)?; true } catch { std.sys.IoError | std.sys.Nonzero => false }
+        }
+        assert moved
+        chmod("640", path)?
+        let group = run("/usr/bin/stat", ["-f", "%g"], path)?
+        assert group != own
+        let d = open_append(path, " more")?
+        assert d.try_save() == "saved"
+        assert run("/usr/bin/stat", ["-f", "%g"], path)? == group
+        assert mode(path)? == 416
+    }
+}
+
+test "save of a file in a group the user is not in takes away group access" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("foreign.md")?
+        // A new file takes its folder's group, and /private/tmp belongs to wheel.
+        let outside = "/private/tmp/bloodmd-test-${std.sys.Process.pid()}-foreign-group.md"
+        put(outside, "text")?
+        std.sys.Fs.rename(outside, path)?
+        let foreign = run("/usr/bin/stat", ["-f", "%g"], path)?
+        if run("/usr/bin/id", [], "-G")?.split(" ").contains(foreign) { return }
+        chmod("660", path)?
+        let d = open_append(path, " more")?
+        assert d.try_save() == "saved"
+        assert run("/usr/bin/stat", ["-f", "%g"], path)? != foreign
+        assert mode(path)? == 384
+        assert get(path)? == "text more"
+    }
+}
+
+test "save keeps the acl" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("shared.md")?
+        put(path, "text")?
+        allow_acl("everyone deny chown", path)?
+        let d = open_append(path, " more")?
+        assert d.try_save() == "saved"
+        assert acl(path)?.contains("deny chown")
+        assert get(path)? == "text more"
+    }
+}
+
+test "save keeps acl entries inherited from the folder" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        allow_acl("everyone deny chown,file_inherit,only_inherit", t.path())?
+        let note = t.join("note.md")?
+        let new = t.join("new.md")?
+        put(note, "text")?
+        let d = open_append(note, " more")?
+        assert d.try_save() == "saved"
+        let e = Doc.edited("new")
+        e.save_as(new)?
+        for path in [note.clone(), new.clone()] { assert acl(path)?.contains("inherited deny chown") }
+        assert names(t.path())? == ["new.md", "note.md"]
+    }
+}
+
+test "saves in a folder whose files inherit deny delete leave no temp file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let old = t.join("old.md")?
+        put(old, "old")?
+        allow_acl("everyone deny delete,file_inherit,only_inherit", t.path())?
+        let locked = t.join("locked.md")?
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        let new = t.join("new.md")?
+        put(locked, "locked")?
+        put(a, "shared")?
+        hard_link(a, b)?
+
+        let old_doc = open_append(old, " more")?
+        let locked_doc = open_append(locked, " more")?
+        let linked_doc = open_append(a, " more")?
+        let new_doc = Doc.edited("new")
+        let results = [old_doc.try_save(), locked_doc.try_save(), linked_doc.try_save(), new_doc.try_save_as(new)]
+        let entries = names(t.path())?
+        let new_acl = acl(new)?
+        for name in entries { chmod("-N", t.join(name)?)? }
+        chmod("-N", t.path())?
+
+        assert entries == ["a.md", "b.md", "locked.md", "new.md", "old.md"]
+        assert results == ["saved", "Permission denied", "saved", "saved"]
+        assert get(old)? == "old more" && get(b)? == "shared more" && get(locked)? == "locked"
+        assert new_acl.contains("inherited deny delete")
+    }
+}
+
+test "save of a file whose acl hides its metadata fails and keeps the file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for denied in ["readattr", "readsecurity"] {
+            let path = t.join("$denied.md")?
+            put(path, "text")?
+            let _ = run("/usr/bin/xattr", ["-w", "com.example.note", "keep me"], path)?
+            let d = open_append(path, " more")?
+            allow_acl("everyone deny $denied", path)?
+            let saved = d.try_save()
+            let saved_as = d.try_save_as(path)
+            let entries = names(t.path())?
+            chmod("-N", path)?
+
+            assert saved == "Permission denied" && saved_as == "Permission denied"
+            assert entries == ["$denied.md"]
+            assert get(path)? == "text"
+            assert run("/usr/bin/xattr", ["-p", "com.example.note"], path)? == "keep me"
+            std.sys.Fs.remove(path)?
+        }
+    }
+}
+
+test "an in place save in a folder that denies deleting files leaves no copy of the text" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        put(a, "shared")?
+        hard_link(a, b)?
+        allow_acl("everyone deny delete_child", t.path())?
+        let d = open_append(a, " edited")?
+        let saved = d.try_save()
+        let left = names(t.path())?.filter { n => n != "a.md" && n != "b.md" }
+        let texts = [get(t.join(n)?)? for n in left]
+        chmod("-N", t.path())?
+
+        assert saved == "saved"
+        assert get(b)? == "shared edited"
+        assert texts.all { text => text.is_empty() }
+    }
+}
+
+test "a failed save of a locked file leaves no temp file and later saves work" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("locked.md")?
+        put(path, "text")?
+        chmod("444", path)?
+        let _ = run("/usr/bin/chflags", ["uchg"], path)?
+        let d = open_append(path, " more")?
+        let first = d.try_save()
+        let entries = names(t.path())?
+        let _ = run("/usr/bin/chflags", ["nouchg"], path)?
+        assert first == "Operation not permitted"
+        assert entries == ["locked.md"]
+        assert d.try_save() == "saved"
+        assert get(path)? == "text more"
+    }
+}
+
+test "a save refused by an acl leaves no temp file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("keep.md")?
+        put(path, "text")?
+        allow_acl("everyone deny delete", path)?
+        let d = open_append(path, " more")?
+        let saved = d.try_save()
+        let entries = names(t.path())?
+        for name in entries { chmod("-N", t.join(name)?)? }
+        assert saved == "Permission denied"
+        assert entries == ["keep.md"]
+        assert get(path)? == "text"
+    }
+}
+
+test "saves on a network volume leave the inherited acl alone" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "text")?
+        allow_acl("everyone deny chown,file_inherit,only_inherit", t.path())?
+        let d = open_append(path, " more")?
+        provide { Volume.Network } { assert d.try_save() == "saved" }
+        assert acl(path)?.contains("inherited deny chown")
+        assert get(path)? == "text more"
+        assert names(t.path())? == ["note.md"]
+    }
+}
+
+layer Volume.Network: Volume {
+    fn is_local(_fd: i32) -> bool { false }
+}
+
+fn acl(path: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } { run("/bin/ls", ["-le"], path)? }
+
+/// The id that Finder and apps use to find a file again after it moves.
+fn document_id(path: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let script = """
+        import ctypes, struct, sys
+        libc = ctypes.CDLL(None, use_errno=True)
+        # ATTR_BIT_MAP_COUNT, ATTR_CMN_DOCUMENT_ID, FSOPT_ATTR_CMN_EXTENDED
+        attrs = struct.pack("HHIIIII", 5, 0, 0x100000, 0, 0, 0, 0)
+        out = ctypes.create_string_buffer(8)
+        rc = libc.getattrlist(sys.argv[1].encode(), attrs, out, 8, 0x20)
+        assert rc == 0, ctypes.get_errno()
+        print(struct.unpack("II", out.raw)[1])
+        """
+    run("/usr/bin/python3", ["-c", script], path)?
+}

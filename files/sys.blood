@@ -1,0 +1,53 @@
+namespace files
+
+/// The macOS calls behind `files`, for a program to provide. Safe from any thread.
+pub shareable extern service Sys {
+    fn log(text: [u8]) = "bloodmd_files_log"
+    fn describe(code: i32, mut out: [u8]) -> u64 = "bloodmd_files_describe"
+    fn is_local(fd: i32) -> bool = "bloodmd_files_is_local"
+    fn take_acl(fd: i32, path: [u8]) -> u64 = "bloodmd_files_take_acl"
+    fn free_acl(acl: u64) = "bloodmd_files_free_acl"
+    fn mark_utf8(fd: i32, path: [u8]) = "bloodmd_files_mark_utf8"
+    fn copy_attributes(fd: i32, path: [u8], with_acl: bool, mut flags: u32) -> u64 = "bloodmd_files_copy_attributes"
+    fn restore(fd: i32, path: [u8], flags: u32, acl: u64) = "bloodmd_files_restore"
+    fn real_path(path: [u8], mut out: [u8]) -> i64 = "bloodmd_files_real_path"
+    fn ignores(folder: [u8]) -> u32 = "bloodmd_files_ignores"
+    fn fold(name: [u8], ignores: u32, mut out: [u8]) -> i64 = "bloodmd_files_fold"
+    fn open_dir(path: [u8], mut error: i32) -> u64 = "bloodmd_files_open_dir"
+    fn next_entry(dir: u64, mut out: [u8]) -> i64 = "bloodmd_files_next_entry"
+    fn close_dir(dir: u64) = "bloodmd_files_close_dir"
+}
+
+/// Which kind of volume a file is on. Apart from `Sys` so a test can stand in for a network mount.
+pub shareable service Volume default Volume.Live {
+    /// Whether `fd` is on a local disk rather than a network mount.
+    fn is_local(fd: i32) -> bool;
+}
+
+pub layer Volume.Live: Volume needs { Sys } {
+    fn is_local(fd: i32) -> bool { Sys.is_local(fd) }
+}
+
+/// A file operation that failed, in words to show the user.
+@derive(Eq, Show)
+pub struct Failed {
+    pub message: str
+}
+
+/// The longest path macOS accepts, with room for the terminator.
+priv const PATH_MAX: u64 = 1024
+
+priv fn failed(e: std.sys.IoError) -> Failed needs { Sys } {
+    // `std` has no text for some codes a save can meet, such as a full quota.
+    if e.kind is .Other { code } { Failed { message: describe(code) } } else { Failed { message: e.kind.message() } }
+}
+
+priv fn describe(code: i32) -> str needs { Sys } {
+    let out: Vec<u8> = Vec.filled(256, 0)
+    let n = Sys.describe(code, mut out)
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+priv fn stat(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+}

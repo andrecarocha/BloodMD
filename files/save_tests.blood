@@ -1,0 +1,494 @@
+namespace files
+
+test "save refuses to overwrite a file changed on disk" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "original\n")?
+        let d = Doc.open(path)?
+        put(path, "original\nadded elsewhere\n")?
+        d.append("my edit\n")
+
+        assert d.try_save() == "changed on disk"
+        assert get(path)? == "original\nadded elsewhere\n"
+        assert names(t.path())? == ["note.md"]
+        assert d.dirty()
+
+        d.save_force()?
+        assert get(path)? == "original\nmy edit\n"
+        assert !d.dirty()
+        d.append("next\n")
+        assert d.try_save() == "saved"
+        assert get(path)? == "original\nmy edit\nnext\n"
+    }
+}
+
+test "save notices a same size file swapped in by rename" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "one\n")?
+        let d = Doc.open(path)?
+        let other = t.join("other.md")?
+        put(other, "two\n")?
+        set_modified(other, modified(path)?)?
+        std.sys.Fs.rename(other, path)?
+        d.append("mine\n")
+
+        assert d.try_save() == "changed on disk"
+        assert get(path)? == "two\n"
+    }
+}
+
+test "save notices a same size write in place" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "teh cat\n")?
+        let d = Doc.open(path)?
+        let opened = modified(path)?
+        put(path, "the cat\n")?
+        // A write one second later, without depending on the clock's resolution.
+        set_modified(path, opened + 1_000_000_000)?
+        d.append("mine\n")
+
+        assert d.try_save() == "changed on disk"
+        assert get(path)? == "the cat\n"
+    }
+}
+
+test "save notices a write in place that keeps the modified time" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "one\n")?
+        let d = Doc.open(path)?
+        let opened = modified(path)?
+        put(path, "one\ntwo\n")?
+        set_modified(path, opened)?
+        d.append("mine\n")
+
+        assert d.try_save() == "changed on disk"
+        assert get(path)? == "one\ntwo\n"
+    }
+}
+
+test "a file counts as changed only after another app writes it" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "one\n")?
+        let d = Doc.open(path)?
+        let .Some(opened) = d.stamp else { return }
+        assert !changed(path, opened)
+        d.append("mine\n")
+        d.save()?
+        let .Some(saved) = d.stamp else { return }
+        assert changed(path, opened)
+        assert !changed(path, saved)
+        put(path, "someone else's\n")?
+        assert changed(path, saved)
+        std.sys.Fs.remove(path)?
+        assert !changed(path, saved)
+    }
+}
+
+test "saving twice without outside changes succeeds" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "a\n")?
+        let d = Doc.open(path)?
+        d.append("b\n")
+        assert d.try_save() == "saved"
+        d.append("c\n")
+        assert d.try_save() == "saved"
+        assert get(path)? == "a\nb\nc\n"
+    }
+}
+
+test "save as onto an existing file or a new one, then save normally" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "old\n")?
+        let existing = t.join("existing.md")?
+        put(existing, "someone else's file\n")?
+        for other in [existing.clone(), t.join("new.md")?] {
+            let d = Doc.open(path)?
+            d.save_as(other)?
+            d.append("more\n")
+            assert d.try_save() == "saved"
+            assert get(other)? == "old\nmore\n"
+        }
+        assert get(path)? == "old\n"
+    }
+}
+
+test "save notices an outside change after save as to a new file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "old\n")?
+        let other = t.join("other.md")?
+        let d = Doc.open(path)?
+        d.save_as(other)?
+        put(other, "old\nadded elsewhere\n")?
+        d.append("more\n")
+
+        assert d.try_save() == "changed on disk"
+        assert get(other)? == "old\nadded elsewhere\n"
+    }
+}
+
+test "save through a symlink updates the target, keeps the link and notices an outside change" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.create_dir(t.join("real")?)?
+        let target = t.join("real/target.md")?
+        put(target, "a\n")?
+        let link = t.join("link.md")?
+        std.sys.Fs.symlink("real/target.md", link)?
+
+        let d = open_append(link, "b\n")?
+        assert d.try_save() == "saved"
+        assert is_link(link)?
+        assert get(target)? == "a\nb\n"
+
+        put(target, "a\nb\nadded elsewhere\n")?
+        d.append("c\n")
+        assert d.try_save() == "changed on disk"
+        assert get(target)? == "a\nb\nadded elsewhere\n"
+        assert is_link(link)?
+    }
+}
+
+test "save keeps hard links shared, twice, and notices a change made through another link" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        put(a, "a\n")?
+        hard_link(a, b)?
+        let d = open_append(a, "b\n")?
+        assert d.try_save() == "saved"
+        d.append("c\n")
+        assert d.try_save() == "saved"
+        assert get(b)? == "a\nb\nc\n"
+        assert stat(a)?.nlink == 2
+        assert names(t.path())? == ["a.md", "b.md"]
+
+        put(b, "a\nadded elsewhere\n")?
+        d.append("d\n")
+        assert d.try_save() == "changed on disk"
+        assert get(a)? == "a\nadded elsewhere\n"
+        assert names(t.path())? == ["a.md", "b.md"]
+        d.save_force()?
+        assert get(b)? == "a\nb\nc\nd\n"
+    }
+}
+
+test "a hard linked save of shorter text leaves none of the old bytes" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        put(a, "a long line of old text that is longer")?
+        hard_link(a, b)?
+        let d = Doc.open(a)?
+        d.set("héllo ✓")
+        assert d.try_save() == "saved"
+        assert get(a)? == "héllo ✓" && get(b)? == "héllo ✓"
+    }
+}
+
+test "save as creates a file with the same mode as any new file and leaves the document clean" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let reference = t.join("reference.md")?
+        put(reference, "x")?
+        let path = t.join("new.md")?
+        let d = Doc.edited("new")
+        d.save_as(path)?
+        assert mode(path)? == mode(reference)?
+        assert !d.dirty()
+        assert get(path)? == "new"
+    }
+}
+
+test "save works for the longest file name" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for unit in ["n", "é"] {
+            let name = ""
+            while name.len() + unit.len() + 3 <= 255 { name.push(unit) }
+            let path = t.join("$name.md")?
+            put(path, "text")?
+            let d = open_append(path, " more")?
+            assert d.try_save() == "saved"
+            assert get(path)? == "text more"
+        }
+        assert names(t.path())?.len() == 2
+    }
+}
+
+test "save leaves temp files with taken names alone" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("note.md")?
+        put(path, "text")?
+        for n in 0..300 { put(t.join(".note.md.0-$n.bloodmd-tmp")?, "kept")? }
+        let d = open_append(path, " more")?
+        provide { Fs.SameSeed } { assert d.try_save() == "saved" }
+        assert get(path)? == "text more"
+        for n in 0..300 { assert get(t.join(".note.md.0-$n.bloodmd-tmp")?)? == "kept" }
+    }
+}
+
+test "a failed in place save keeps the new text in a file named in the error" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        put(a, "shared")?
+        chmod("600", a)?
+        hard_link(a, b)?
+        let d = open_append(a, " edited")?
+
+        let error = provide { Fs.FullAfterWrite } { d.try_save() }
+        let copies = names(t.path())?.filter { n => n != "a.md" && n != "b.md" }
+        assert copies.len() == 1
+        let copy = t.join(copies[0])?
+        assert error == "No space left on device. The new text is saved in $copy"
+        assert get(copy)? == "shared edited"
+        assert mode(copy)? == 384
+        assert d.dirty()
+
+        let kept = stat(copy)?
+        assert d.try_save() == "saved"
+        assert get(a)? == "shared edited" && get(b)? == "shared edited"
+        assert stat(copy)? == kept
+        assert get(copy)? == "shared edited"
+        assert names(t.path())?.len() == 3
+    }
+}
+
+test "an in place save that fails before writing keeps the old text" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        put(a, "shared")?
+        hard_link(a, b)?
+        let d = open_append(a, " edited")?
+        let error = provide { Fs.FullBeforeWrite } { d.try_save() }
+        assert error.starts_with("No space left on device")
+        assert get(a)? == "shared" && get(b)? == "shared"
+    }
+}
+
+test "save as onto a hard linked file replaces it with a new file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let reference = t.join("reference.md")?
+        put(reference, "x")?
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        for bound in [true, false] {
+            std.sys.Fs.remove_tree(a)?
+            std.sys.Fs.remove_tree(b)?
+            put(a, "old")?
+            chmod("600", a)?
+            hard_link(a, b)?
+            let d = Doc.edited("draft")
+            if bound { d.save_as(t.join("draft.md")?)? }
+
+            d.save_as(a)?
+            assert get(a)? == "draft" && get(b)? == "old"
+            assert stat(a)?.nlink == 1
+            assert mode(a)? == mode(reference)?
+            assert !d.dirty()
+
+            let c = t.join("c-$bound.md")?
+            hard_link(a, c)?
+            d.append(" again")
+            d.save_as(a)?
+            assert get(c)? == "draft again"
+        }
+    }
+}
+
+test "save as to another name of its own file keeps the file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.create_dir(t.join("sub")?)?
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        let link = t.join("link.md")?
+        put(a, "old")?
+        chmod("600", a)?
+        hard_link(a, b)?
+        std.sys.Fs.symlink("a.md", link)?
+        let _ = run("/usr/bin/xattr", ["-w", "com.example.note", "keep me"], a)?
+        let d = Doc.open(a)?
+        for path in [link.clone(), "${t.path()}/sub/../a.md", b.clone()] {
+            d.set("via $path")
+            d.save_as(path)?
+            assert get(a)? == "via $path" && get(b)? == "via $path"
+            assert mode(a)? == 384
+            assert stat(a)?.nlink == 2
+            assert run("/usr/bin/xattr", ["-p", "com.example.note"], a)? == "keep me"
+            assert is_link(link)?
+        }
+    }
+}
+
+test "a failed save as keeps the old path and stamp for the next save" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let draft = t.join("draft.md")?
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        put(a, "old")?
+        hard_link(a, b)?
+        let d = Doc.edited("draft")
+        d.save_as(draft)?
+        d.append(" edited")
+
+        let _ = run("/usr/bin/chflags", ["uchg"], a)?
+        let failed_as = d.try_save_as(a)
+        let _ = run("/usr/bin/chflags", ["nouchg"], a)?
+
+        assert failed_as == "Operation not permitted"
+        assert d.dirty()
+        assert d.try_save() == "saved"
+        assert get(a)? == "old" && get(b)? == "old"
+        assert get(draft)? == "draft edited"
+    }
+}
+
+test "save as after the open file is gone replaces the target" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for looped in [false, true] {
+            let a = t.join("a-$looped.md")?
+            let b = t.join("b-$looped.md")?
+            let c = t.join("c-$looped.md")?
+            put(a, "mine")?
+            put(b, "old")?
+            hard_link(b, c)?
+            let d = open_append(a, " edited")?
+            std.sys.Fs.remove(a)?
+            if looped {
+                std.sys.Fs.symlink("a-$looped.md", a)?
+            } else {
+                assert d.try_save() == "saved"
+                assert get(a)? == "mine edited"
+                std.sys.Fs.remove(a)?
+            }
+            d.save_as(b)?
+            assert get(c)? == "old" && get(b)? == "mine edited"
+            assert stat(b)?.nlink == 1
+        }
+    }
+}
+
+test "save as through a symlink loop fails and keeps both links" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        let b = t.join("b.md")?
+        std.sys.Fs.symlink("b.md", a)?
+        std.sys.Fs.symlink("a.md", b)?
+        let d = Doc.edited("text")
+        assert d.try_save_as(a) == "Too many levels of symbolic links"
+        assert is_link(a)? && is_link(b)?
+        assert names(t.path())? == ["a.md", "b.md"]
+    }
+}
+
+test "save as through a dangling symlink creates the target and keeps the link" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all(t.join("notes/real")?)?
+        let link = t.join("link.md")?
+        let hop = t.join("notes/hop.md")?
+        std.sys.Fs.symlink("notes/hop.md", link)?
+        std.sys.Fs.symlink("real/new.md", hop)?
+        let d = Doc.edited("new text")
+        d.save_as(link)?
+        assert is_link(link)? && is_link(hop)?
+        assert get(t.join("notes/real/new.md")?)? == "new text"
+
+        let orphan = t.join("orphan.md")?
+        std.sys.Fs.symlink("missing-dir/new.md", orphan)?
+        let e = Doc.edited("text")
+        assert e.try_save_as(orphan) == "No such file or directory"
+        assert is_link(orphan)?
+    }
+}
+
+test "opening says in words why it can't" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let latin = t.join("latin.md")?
+        std.sys.Fs.write(latin, b"caf\xe9")?
+        assert why(latin) == "The file is not UTF-8 text"
+        assert why(t.join("missing.md")?) == "No such file or directory"
+        assert why(t.path()) == "Is a directory"
+        assert describe(69) == "Disc quota exceeded"
+    }
+}
+
+/// Always offers the same temp names, as another process with this id could have used.
+layer Fs.SameSeed: std.sys.Fs needs { std.sys.Fs } {
+    fn temp_seed(_leaf: str) -> (i32, u64) { (0, 0) }
+    ..
+}
+
+/// The disk fills up while a file is overwritten in place, once its text is written.
+layer Fs.FullAfterWrite: std.sys.Fs needs { std.sys.Fs } {
+    fn truncate(_fd: std.os.Fd, _len: u64) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSPC, "") }
+    ..
+}
+
+/// The disk fills up before the first byte of an overwrite in place.
+layer Fs.FullBeforeWrite: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how is .WriteOnly { fail std.sys.io_of(std.os.ENOSPC, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+fn why(path: str) -> str needs { std.sys.Fs, Sys } {
+    try {
+        let _ = open(path)?
+        "opened"
+    } catch {
+        Failed { message } => message
+    }
+}
