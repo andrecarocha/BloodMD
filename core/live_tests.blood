@@ -147,6 +147,13 @@ test "table lines map to their rows" {
     assert kind(d, 5) == .Some(.TableRow { table: 0, row: .Body(1) })
     assert kind(d, 0) == .None && kind(d, 7) == .None
     assert plan(d, 4) == .Some(LinePlan { kind: .TableRow { table: 0, row: .Body(0) } })
+    // Vertical tabs before the table push its lines down, and leave some with no row to show.
+    let d = doc_of("\n\x0b\x0b|a|b|\n|:-|-:|\n|1\n")
+    assert kind(d, 1) == .Some(.TableRow { table: 0, row: .Head })
+    assert kind(d, 2) == .Some(.TableRow { table: 0, row: .Delimiter })
+    assert kind(d, 3) == .None
+    assert kind(d, 4) == .None
+    assert kind(d, 5) == .Some(.TableRow { table: 0, row: .Body(0) })
 }
 
 test "the active block shows its source" {
