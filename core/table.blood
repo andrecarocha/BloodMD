@@ -1,0 +1,11 @@
+/// GFM tables as rows of styled cells, for the grid of the Formatted view.
+namespace core
+
+/// How a table column is aligned.
+@derive(Copy, Eq, Show, Hash)
+pub enum Align {
+    None
+    Left
+    Center
+    Right
+}

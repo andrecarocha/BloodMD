@@ -4,4 +4,5 @@ Package {
     name: "core"
     caps: []
     test_caps: [.Fs, .Env]
+    deps: [Dep { name: "html", source: .Blood }]
 }
