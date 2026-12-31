@@ -18,12 +18,12 @@ pub fn Matches.find(b: Buffer, query: str) -> Matches {
     let folded = Folded.of(b)
     let ranges: Vec<Range> = []
     let from: u64 = 0
-    let near = Cluster {}
+    let (starts, ends) = (Cluster {}, Cluster {})
     while (try folded.text.find_from(needle, from)).ok() is .Some(at) {
         let end = at + needle.len()
         let r = Range.new(folded.source(at, false), folded.source(end, true))
         let clear = ranges.is_empty() || ranges[ranges.len() - 1].end <= r.start
-        if clear && folded.is_boundary(b, mut near, at, r.start) && folded.is_boundary(b, mut near, end, r.end) {
+        if clear && folded.is_boundary(b, mut starts, at, r.start) && folded.is_boundary(b, mut ends, end, r.end) {
             ranges.push(r)
             from = end
         } else {
@@ -152,8 +152,8 @@ priv fn fold_scalars(chunk: str, base: u64, mut text: str, mut shifts: Vec<Shift
     }
 }
 
-/// The grapheme last looked at. Offsets come in nearly ascending order, so the next one is mostly in it
-/// or a few graphemes on, and one that covers a whole document is walked once, not once per match.
+/// The grapheme last looked at. Its offsets only go up, so the next one is mostly in it or a few
+/// graphemes on, and one that covers a whole document is walked once, not once per match.
 @derive(Copy)
 priv struct Cluster { start: u64 = 0, end: u64 = 0 }
 
@@ -164,10 +164,12 @@ priv fn Cluster.is_boundary(mut c: Cluster, b: Buffer, at: u64) -> bool {
     if at > c.end && at - c.end <= NEAR {
         while c.end < at { c = Cluster { start: c.end, end: b.next_grapheme(c.end) } }
     }
-    if at >= c.start && at <= c.end { return at == c.start || at == c.end }
-    let yes = b.is_grapheme_boundary(at)
-    if yes { c = Cluster { start: at, end: b.next_grapheme(at) } }
-    yes
+    if at < c.start || at > c.end {
+        if at >= b.len() { return at == b.len() }
+        let start = b.grapheme_at(at)
+        c = Cluster { start, end: b.next_grapheme(start) }
+    }
+    at == c.start || at == c.end
 }
 
 /// Whether folded offset `at`, which maps to buffer offset `source`, is a grapheme boundary in

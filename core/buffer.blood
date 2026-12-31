@@ -475,8 +475,13 @@ priv fn grapheme_start(b: Buffer, floor: u64, at: u64) -> u64 {
 pub fn Buffer.is_grapheme_boundary(b: Buffer, at: u64) -> bool {
     if at > b.len() || b.clip(at) != at { return false }
     if at == 0 || at == b.len() { return true }
+    b.grapheme_at(at) == at
+}
+
+/// Start of the grapheme that holds the scalar at `at`, which must be before the end.
+pub fn Buffer.grapheme_at(b: Buffer, at: u64) -> u64 {
     let near = b.slice(Range.new(at, at + 4))
-    grapheme_start(b, 0, at + std.text.decode_char(near, 0).len) == at
+    grapheme_start(b, 0, at + std.text.decode_char(near, 0).len)
 }
 
 /// The previous grapheme boundary. It never crosses into the previous line except to step over

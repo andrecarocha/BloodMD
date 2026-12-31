@@ -129,4 +129,9 @@ test "a document that is one long grapheme is searched quickly" {
     assert Matches.find(Buffer.from_text("\u{301}".repeat(100_000)), "\u{301}").len() == 0
     assert Matches.find(Buffer.from_text("👩\u{200d}".repeat(50_000)), "👩").len() == 0
     assert Matches.find(Buffer.from_text("🇺🇸".repeat(20_000)), "🇺🇸").len() == 20_000
+    // The same far from the start of the document, and with a query longer than a grapheme.
+    let far = "a".repeat(300)
+    assert Matches.find(Buffer.from_text("$far${"\u{301}".repeat(100_000)}"), "\u{301}").len() == 0
+    assert Matches.find(Buffer.from_text("$far${"🇺🇸".repeat(20_000)}"), "🇸🇺").len() == 0
+    assert Matches.find(Buffer.from_text("🇺".repeat(40_000)), "🇺🇺🇺").len() == 0
 }
