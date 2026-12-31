@@ -1,0 +1,207 @@
+words 31 minutes 1
+span 0..1 quote,syntax
+span 1..2 quote
+span 2..8 code_block,quote,syntax
+span 8..20 code_block,quote
+span 20..21 code_block,quote,syntax
+span 21..32 code_block,quote
+span 32..37 code_block,quote,syntax
+span 37..38 quote
+span 38..39 plain
+span 39..40 quote,syntax
+span 40..41 quote
+span 41..42 quote,syntax
+span 42..43 quote
+span 43..48 code_block,quote,syntax
+span 48..49 code_block,quote
+span 49..50 code_block,quote,syntax
+span 50..55 code_block,quote
+span 55..56 code_block,quote,syntax
+span 56..57 code_block,quote
+span 57..62 code_block,quote,syntax
+span 62..63 quote
+span 63..64 plain
+span 64..65 quote,syntax
+span 65..66 quote
+span 66..72 quote,html
+span 72..73 quote,syntax
+span 73..74 quote
+span 74..78 quote,html
+span 78..79 quote,syntax
+span 79..80 quote
+span 80..87 quote,html
+span 87..88 plain
+span 88..89 quote,syntax
+span 89..90 quote
+span 90..91 quote,syntax
+span 91..94 quote
+span 94..95 code,quote,syntax
+span 95..97 code,quote
+span 97..98 code,quote,syntax
+span 98..99 code,quote
+span 99..100 code,quote,syntax
+span 100..102 code,quote
+span 102..103 code,quote,syntax
+span 103..106 quote
+span 106..107 plain
+span 107..108 quote,syntax
+span 108..109 quote
+span 109..110 quote,syntax
+span 110..113 quote
+span 113..114 code,quote,syntax
+span 114..116 code,quote
+span 116..117 code,quote,syntax
+span 117..126 code,quote
+span 126..127 code,quote,syntax
+span 127..130 quote
+span 130..131 plain
+span 131..132 list_marker
+span 132..133 plain
+span 133..134 list_marker
+span 134..135 plain
+span 135..136 quote,syntax
+span 136..139 quote
+span 139..140 code,quote,syntax
+span 140..146 code,quote
+span 146..147 code,quote,syntax
+span 147..149 code,quote
+span 149..150 code,quote,syntax
+span 150..153 quote
+span 153..154 plain
+span 154..155 quote,syntax
+span 155..158 quote
+span 158..164 quote,html
+span 164..165 quote,syntax,html
+span 165..176 quote,html
+span 176..177 quote
+span 177..184 quote,html
+span 184..185 quote
+span 185..186 plain
+span 186..187 quote,syntax
+span 187..190 quote
+span 190..204 quote,html
+span 204..207 quote
+block 0..38
+block 39..63
+block 64..87
+block 88..106
+block 107..130
+block 131..154
+block 154..185
+block 186..207
+collapsed 2
+collapsed 32
+collapsed 43
+collapsed 55
+line 0 0..6 collapsed active 0..4
+  replace 0..6 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0
+  to_buffer 6
+line 1 7..19 text active 0..4 selected 0..4
+  replace 0..2 ""
+  shown "> print(x)"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12
+line 2 20..31 text active 0..4 selected 0..4
+  replace 0..2 ""
+  shown ">>> 1 + 1"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9
+  to_buffer 2 3 4 5 6 7 8 9 10 11
+line 3 32..37 collapsed active 0..4 selected 0..4
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 4 38..38 source active 4..5 selected 0..4
+line 5 39..46 collapsed active 5..8 selected 4..8
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 6 47..54 text active 5..8 selected 5..8
+  replace 0..4 ""
+  shown "> x"
+  to_display 0 0 0 0 0 1 2 3
+  to_buffer 4 5 6 7
+line 7 55..62 collapsed active 5..8 selected 5..8
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 8 63..63 source active 8..9 selected 5..8
+line 9 64..71 text active 9..12 selected 8..9
+  replace 0..2 ""
+  shown "<div>"
+  to_display 0 0 0 1 2 3 4 5
+  to_buffer 2 3 4 5 6 7
+line 10 72..77 text active 9..12 selected 9..12
+  replace 0..2 ""
+  shown "> x"
+  to_display 0 0 0 1 2 3
+  to_buffer 2 3 4 5
+line 11 78..86 text active 9..12 selected 9..12
+  replace 0..2 ""
+  shown "</div>"
+  to_display 0 0 0 1 2 3 4 5 6
+  to_buffer 2 3 4 5 6 7 8
+line 12 87..87 source active 12..13 selected 9..12
+line 13 88..96 text active 13..15 selected 12..13
+  replace 0..4 ""
+  replace 6..7 ""
+  shown "a x"
+  to_display 0 0 0 0 0 1 2 2 3
+  to_buffer 4 5 6 8
+line 14 97..105 text active 13..15 selected 13..15
+  replace 0..4 ""
+  replace 5..6 ""
+  shown "y z"
+  to_display 0 0 0 0 0 1 1 2 3
+  to_buffer 4 5 7 8
+line 15 106..106 source active 15..16 selected 13..15
+line 16 107..115 text active 16..18 selected 15..16
+  replace 0..4 ""
+  replace 6..7 ""
+  shown "a x"
+  to_display 0 0 0 0 0 1 2 2 3
+  to_buffer 4 5 6 8
+line 17 116..129 text active 16..18 selected 16..18
+  replace 0..2 ""
+  replace 10..11 ""
+  shown "\t    > y z"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 8 9 10
+  to_buffer 2 3 4 5 6 7 8 9 10 12 13
+line 18 130..130 source active 18..19 selected 16..18
+line 19 131..141 text active 19..22 selected 18..19
+  replace 0..1 "•"
+  replace 2..3 "•"
+  replace 4..6 ""
+  replace 8..9 ""
+  shown "• • a x"
+  to_display 0 3 4 7 8 8 8 9 10 10 11
+  to_buffer 0 1 1 1 2 3 3 3 4 7 8 10
+line 20 142..152 text active 19..22 selected 19..22
+  replace 4..6 ""
+  replace 7..8 ""
+  shown "    y z"
+  to_display 0 1 2 3 4 4 4 5 5 6 7
+  to_buffer 0 1 2 3 4 7 9 10
+line 21 153..153 source active 19..22 selected 19..22
+line 22 154..163 text active 22..24 selected 19..22
+  replace 0..2 ""
+  shown "a <span"
+  to_display 0 0 0 1 2 3 4 5 6 7
+  to_buffer 2 3 4 5 6 7 8 9
+line 23 164..184 text active 22..24 selected 22..24
+  replace 0..2 ""
+  shown "class=\"x\">t</span>"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+line 24 185..185 source active 24..25 selected 22..24
+line 25 186..196 text active 25..27 selected 24..25
+  replace 0..2 ""
+  shown "a <!-- x"
+  to_display 0 0 0 1 2 3 4 5 6 7 8
+  to_buffer 2 3 4 5 6 7 8 9 10
+line 26 197..206 source active 25..27 selected 25..27
+line 27 207..207 source active 27..28 selected 25..27

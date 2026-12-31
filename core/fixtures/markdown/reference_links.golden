@@ -1,0 +1,272 @@
+words 69 minutes 1
+span 0..1 link,syntax
+span 1..9 link
+span 9..13 link,syntax
+span 13..14 plain
+span 14..15 link,syntax
+span 15..16 link
+span 16..17 link,syntax
+span 17..19 syntax
+span 19..20 plain
+span 20..21 link,syntax
+span 21..22 link
+span 22..23 link,syntax
+span 23..24 plain
+span 24..25 link,syntax
+span 25..26 link
+span 26..27 link,syntax
+span 27..28 plain
+span 28..30 link,syntax
+span 30..33 link
+span 33..37 link,syntax
+span 37..38 plain
+span 38..40 link,syntax
+span 40..41 link
+span 41..42 link,syntax
+span 42..44 syntax
+span 44..45 plain
+span 45..47 link,syntax
+span 47..48 link
+span 48..49 link,syntax
+span 49..50 plain
+span 50..51 link,syntax
+span 51..52 emphasis,link,syntax
+span 52..53 emphasis,link
+span 53..54 emphasis,link,syntax
+span 54..55 link
+span 55..56 link,syntax
+span 56..57 link
+span 57..61 link,syntax
+span 61..62 plain
+span 62..67 link,syntax
+span 67..109 plain
+span 109..110 link,syntax
+span 110..111 link
+span 111..116 link,syntax
+span 116..117 link
+span 117..118 link,syntax
+span 118..119 plain
+span 119..120 link,syntax
+span 120..121 link
+span 121..125 link,syntax
+span 125..126 plain
+span 126..127 link,syntax
+span 127..130 link
+span 130..131 link,syntax
+span 131..132 plain
+span 132..133 link,syntax
+span 133..134 link
+span 134..135 link,syntax
+span 135..139 plain
+span 139..140 link,syntax
+span 140..141 link
+span 141..142 link,syntax
+span 142..144 plain
+span 144..145 link,syntax
+span 145..147 link
+span 147..148 link,syntax
+span 148..149 plain
+span 149..150 link,syntax
+span 150..152 link
+span 152..153 link,syntax
+span 153..154 plain
+span 154..155 link,syntax
+span 155..158 link
+span 158..159 link,syntax
+span 159..160 plain
+span 160..161 link,syntax
+span 161..163 link
+span 163..164 link,syntax
+span 164..165 plain
+span 165..166 link,syntax
+span 166..168 link
+span 168..169 link,syntax
+span 169..171 plain
+span 171..186 syntax
+span 186..187 plain
+span 187..196 syntax
+span 196..197 plain
+span 197..201 syntax
+span 201..204 plain
+span 204..209 syntax
+span 209..212 plain
+span 212..218 syntax
+span 218..221 plain
+span 221..226 syntax
+span 226..227 plain
+span 227..235 syntax
+span 235..236 plain
+span 236..255 syntax
+span 255..281 plain
+span 281..282 quote,syntax
+span 282..283 quote
+span 283..287 quote,syntax
+span 287..288 quote
+span 288..289 quote,syntax
+span 289..290 quote
+span 290..297 quote,syntax
+span 297..298 quote
+span 298..299 plain
+span 299..300 list_marker
+span 300..301 plain
+span 301..309 syntax
+span 309..317 plain
+span 317..318 link,syntax
+span 318..320 link
+span 320..321 link,syntax
+span 321..322 plain
+span 322..323 link,syntax
+span 323..324 link
+span 324..325 link,syntax
+span 325..372 plain
+span 372..384 syntax
+span 384..397 plain
+block 0..170
+block 171..255
+block 256..264
+block 265..280
+block 281..298
+block 299..327
+block 327..349
+block 350..371
+block 372..384
+block 385..397
+line 0 0..49 text active 0..4
+  replace 0..1 ""
+  replace 9..13 ""
+  replace 14..15 ""
+  replace 16..19 ""
+  replace 20..21 ""
+  replace 22..23 ""
+  replace 24..25 ""
+  replace 26..27 ""
+  replace 28..30 ""
+  replace 33..37 ""
+  replace 38..40 ""
+  replace 41..44 ""
+  replace 45..47 ""
+  replace 48..49 ""
+  shown "the text d d D alt i i"
+  to_display 0 0 1 2 3 4 5 6 7 8 8 8 8 8 9 9 10 10 10 10 11 11 12 12 13 13 14 14 15 15 15 16 17 18 18 18 18 18 19 19 19 20 20 20 20 21 21 21 22 22
+  to_buffer 1 2 3 4 5 6 7 8 9 14 16 20 22 24 26 28 31 32 33 38 41 45 48
+line 1 50..108 text active 0..4 selected 0..4
+  replace 0..2 ""
+  replace 3..4 ""
+  replace 5..6 ""
+  replace 7..11 ""
+  replace 12..17 ""
+  shown "a ]  [undefined] [x][undefined] [undefined][]"
+  to_display 0 0 0 1 1 2 2 3 3 3 3 3 4 4 4 4 4 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45
+  to_buffer 2 3 5 7 12 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58
+line 2 109..143 text active 0..4 selected 0..4
+  replace 0..1 ""
+  replace 2..7 ""
+  replace 8..9 ""
+  replace 10..11 ""
+  replace 12..16 ""
+  replace 17..18 ""
+  replace 21..22 ""
+  replace 23..24 ""
+  replace 25..26 ""
+  replace 30..31 ""
+  replace 32..33 ""
+  shown "ad d  d  d: x d("
+  to_display 0 0 1 1 1 1 1 1 2 2 3 3 4 4 4 4 4 5 5 6 7 8 8 9 9 10 10 11 12 13 14 14 15 15 16
+  to_buffer 1 2 8 10 12 17 19 20 21 23 25 27 28 29 30 32 34
+line 3 144..169 text active 0..4 selected 0..4
+  replace 0..1 ""
+  replace 3..4 ""
+  replace 5..6 ""
+  replace 8..9 ""
+  replace 10..11 ""
+  replace 14..15 ""
+  replace 16..17 ""
+  replace 19..20 ""
+  replace 21..22 ""
+  replace 24..25 ""
+  shown "ss ß ẞ Μ µ"
+  to_display 0 0 1 2 2 3 3 4 5 5 6 6 7 8 9 9 10 10 11 12 12 13 13 14 15 15
+  to_buffer 1 2 3 5 7 8 10 12 13 14 16 18 19 21 23 24
+line 4 170..170 source active 4..5 selected 0..4
+line 5 171..186 text active 5..13 selected 4..5
+  replace 0..15 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  to_buffer 15
+line 6 187..196 text active 5..13 selected 5..13
+  replace 0..9 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0
+  to_buffer 9
+line 7 197..201 text active 5..13 selected 5..13
+  replace 0..4 ""
+  shown ""
+  to_display 0 0 0 0 0
+  to_buffer 4
+line 8 202..209 text active 5..13 selected 5..13
+  replace 2..7 ""
+  shown "  "
+  to_display 0 1 2 2 2 2 2 2
+  to_buffer 0 1 2
+line 9 210..218 text active 5..13 selected 5..13
+  replace 2..8 ""
+  shown "  "
+  to_display 0 1 2 2 2 2 2 2 2
+  to_buffer 0 1 2
+line 10 219..226 text active 5..13 selected 5..13
+  replace 2..7 ""
+  shown "  "
+  to_display 0 1 2 2 2 2 2 2
+  to_buffer 0 1 2
+line 11 227..235 text active 5..13 selected 5..13
+  replace 0..8 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0
+  to_buffer 8
+line 12 236..255 text active 5..13 selected 5..13
+  replace 0..19 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  to_buffer 19
+line 13 256..263 source active 13..14 selected 5..13
+line 14 264..264 source active 14..15 selected 13..14
+line 15 265..279 source active 15..16 selected 14..15
+line 16 280..280 source active 16..17 selected 15..16
+line 17 281..287 text active 17..19 selected 16..17
+  replace 0..6 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0
+  to_buffer 6
+line 18 288..297 text active 17..19 selected 17..19
+  replace 0..9 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0
+  to_buffer 9
+line 19 298..298 source active 19..20 selected 17..19
+line 20 299..309 text active 20..23 selected 19..20
+  replace 0..1 "•"
+  replace 2..10 ""
+  shown "• "
+  to_display 0 3 4 4 4 4 4 4 4 4 4
+  to_buffer 0 1 1 1 2
+line 21 310..325 text active 20..23 selected 20..23
+  replace 7..8 ""
+  replace 10..11 ""
+  replace 12..13 ""
+  replace 14..15 ""
+  shown "  text li q"
+  to_display 0 1 2 3 4 5 6 7 7 8 9 9 10 10 11 11
+  to_buffer 0 1 2 3 4 5 6 7 9 10 12 14
+line 22 326..326 source active 20..23 selected 20..23
+line 23 327..331 source active 23..25 selected 20..23
+line 24 332..348 source active 23..25 selected 23..25
+line 25 349..349 source active 25..26 selected 23..25
+line 26 350..370 source active 26..27 selected 25..26
+line 27 371..371 source active 27..28 selected 26..27
+line 28 372..384 text active 28..29 selected 27..28
+  replace 0..12 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0 0 0 0
+  to_buffer 12
+line 29 385..396 source active 29..30 selected 28..29
+line 30 397..397 source active 30..31 selected 29..30

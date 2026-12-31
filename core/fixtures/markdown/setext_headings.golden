@@ -1,0 +1,153 @@
+words 14 minutes 1
+span 0..4 h1
+span 4..8 h1,syntax
+span 8..9 plain
+span 9..17 h2
+span 17..21 h2,syntax
+span 21..22 plain
+span 22..34 h2
+span 34..38 h2,syntax
+span 38..39 plain
+span 39..48 h1
+span 48..52 h1,syntax
+span 52..53 plain
+span 53..65 h2
+span 65..69 h2,syntax
+span 69..70 plain
+span 70..73 h1
+span 73..74 h1,syntax
+span 74..80 h1
+span 80..84 h1,syntax
+span 84..85 plain
+span 85..95 h1
+span 95..104 h1,syntax
+span 104..105 plain
+span 105..106 quote,syntax
+span 106..107 quote
+span 107..114 h1,quote
+span 114..120 h1,quote,syntax
+span 120..121 plain
+span 121..122 quote,syntax
+span 122..132 quote
+span 132..133 plain
+span 133..134 list_marker
+span 134..135 plain
+span 135..140 h2
+span 140..146 h2,syntax
+span 146..151 plain
+block 0..8
+block 9..21
+block 22..38
+block 39..52
+block 53..69
+block 70..84
+block 85..104
+block 105..120
+block 121..132
+block 133..147
+block 147..151
+collapsed 4
+collapsed 17
+collapsed 34
+collapsed 48
+collapsed 65
+collapsed 80
+collapsed 95
+collapsed 114
+collapsed 140
+heading 1 0 "Foo"
+heading 2 9 "Foo bar"
+heading 2 22 "Trailing"
+heading 1 39 "#hashtag"
+heading 2 53 "#5 priority"
+heading 1 70 "Foo bar\\"
+heading 1 85 "Foo bar"
+heading 1 107 "quoted"
+heading 2 135 "item"
+line 0 0..3 source active 0..2 heading 0
+line 1 4..7 collapsed active 0..2 selected 0..2 heading 0
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 2 8..8 source active 2..3 selected 0..2 heading 0
+line 3 9..12 source active 3..6 selected 2..3 heading 1
+line 4 13..16 source active 3..6 selected 3..6 heading 1
+line 5 17..20 collapsed active 3..6 selected 3..6 heading 1
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 6 21..21 source active 6..7 selected 3..6 heading 1
+line 7 22..33 source active 7..9 selected 6..7 heading 2
+line 8 34..37 collapsed active 7..9 selected 7..9 heading 2
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 9 38..38 source active 9..10 selected 7..9 heading 2
+line 10 39..47 source active 10..12 selected 9..10 heading 3
+line 11 48..51 collapsed active 10..12 selected 10..12 heading 3
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 12 52..52 source active 12..13 selected 10..12 heading 3
+line 13 53..64 source active 13..15 selected 12..13 heading 4
+line 14 65..68 collapsed active 13..15 selected 13..15 heading 4
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 15 69..69 source active 15..16 selected 13..15 heading 4
+line 16 70..74 text active 16..19 selected 15..16 heading 5
+  replace 3..4 ""
+  shown "Foo"
+  to_display 0 1 2 3 3
+  to_buffer 0 1 2 3
+line 17 75..79 source active 16..19 selected 16..19 heading 5
+line 18 80..83 collapsed active 16..19 selected 16..19 heading 5
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 19 84..84 source active 19..20 selected 16..19 heading 5
+line 20 85..90 source active 20..23 selected 19..20 heading 6
+line 21 91..94 source active 20..23 selected 20..23 heading 6
+line 22 95..103 collapsed active 20..23 selected 20..23 heading 6
+  replace 0..8 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0
+  to_buffer 8
+line 23 104..104 source active 23..24 selected 20..23 heading 6
+line 24 105..113 text active 24..26 selected 23..24 heading 6
+  replace 0..2 ""
+  shown "quoted"
+  to_display 0 0 0 1 2 3 4 5 6
+  to_buffer 2 3 4 5 6 7 8
+line 25 114..119 collapsed active 24..26 selected 24..26 heading 7
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 26 120..120 source active 26..27 selected 24..26 heading 7
+line 27 121..127 text active 27..29 selected 26..27 heading 7
+  replace 0..2 ""
+  shown "lazy"
+  to_display 0 0 0 1 2 3 4
+  to_buffer 2 3 4 5 6
+line 28 128..131 source active 27..29 selected 27..29 heading 7
+line 29 132..132 source active 29..30 selected 27..29 heading 7
+line 30 133..139 text active 30..33 selected 29..30 heading 7
+  replace 0..1 "•"
+  shown "• item"
+  to_display 0 3 4 5 6 7 8
+  to_buffer 0 1 1 1 2 3 4 5 6
+line 31 140..145 collapsed active 30..33 selected 30..33 heading 8
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 32 146..146 source active 30..33 selected 30..33 heading 8
+line 33 147..150 source active 33..34 selected 30..33 heading 8
+line 34 151..151 source active 34..35 selected 33..34 heading 8

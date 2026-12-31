@@ -1,0 +1,309 @@
+namespace core
+
+priv struct Doc {
+    buffer: Buffer
+    spans: Vec<Span>
+    structure: Structure
+}
+
+priv fn doc_of(text: str) -> Doc {
+    let (spans, structure) = analyze(text)
+    Doc { buffer: Buffer.from_text(text), spans, structure }
+}
+
+/// The plan of line `ix` while no line is active.
+priv fn plan(d: Doc, ix: u64) -> Option<LinePlan> { live_line(d.buffer, d.spans, d.structure, ix, Range.new(0, 0)) }
+
+priv fn kind(d: Doc, ix: u64) -> Option<LineKind> { if plan(d, ix) is .Some(p) { .Some(p.kind) } else { .None } }
+
+priv fn active(d: Doc, first: u64, last: u64) -> Range { active_lines(d.buffer, d.structure, first, last) }
+
+priv fn selected(d: Doc, start: u64, end: u64) -> Range {
+    active_for_selection(d.buffer, d.spans, d.structure, Range.new(start, end))
+}
+
+/// What the first line replaces, joined with commas.
+priv fn hidden(text: str) -> str {
+    let found: Vec<str> = []
+    if plan(doc_of(text), 0) is .Some(p) { for r in p.replace { found.push(text[r.range.start..r.range.end].clone()) } }
+    std.text.join(found, ",")
+}
+
+/// Line `ix` as drawn, or `gone` for a collapsed line.
+priv fn shown(text: str, ix: u64 = 0) -> str {
+    let d = doc_of(text)
+    let line = d.buffer.line(ix)
+    let .Some(p) = plan(d, ix) else { return line }
+    if p.kind is .Collapsed { "gone" } else { DisplayLine.new(line, p.replace).text }
+}
+
+priv fn display(line: str) -> DisplayLine {
+    if plan(doc_of(line), 0) is .Some(p) { DisplayLine.new(line, p.replace) } else { DisplayLine.new(line, []) }
+}
+
+test "heading hashes are hidden" {
+    assert hidden("## Title") == "## "
+    assert shown("## Title") == "Title"
+}
+
+test "delimiters of strong text, links and code are hidden" {
+    assert hidden("a **b** c") == "**,**"
+    assert hidden("[t](u)") == "[,](u)"
+    assert shown("see [t](http://x.y) `code`") == "see t code"
+    assert hidden("`x`") == "`,`"
+}
+
+test "a quote marker hides with its space" {
+    assert hidden("> quoted") == "> "
+    assert hidden(">\tquoted") == ">\t"
+    assert shown(">\ttab quote") == "tab quote"
+}
+
+test "every line of a nested quote hides all its markers" {
+    let text = "> > nested quote\n> > second nested line\n"
+    assert shown(text) == "nested quote"
+    assert shown(text, 1) == "second nested line"
+}
+
+test "quoted code keeps its > text" {
+    let text = "> ```r\n> > print(x)\n> >>> 1 + 1\n> ```\n"
+    assert shown(text, 0) == "gone"
+    assert shown(text, 1) == "> print(x)"
+    assert shown(text, 2) == ">>> 1 + 1"
+    assert shown(text, 3) == "gone"
+}
+
+test "quote prefixes inside code spans and inline HTML are hidden" {
+    assert shown("> a `code\n> span` b\n", 1) == "span b"
+    assert shown("> a <span\n> class=\"x\">t</span>\n", 1) == "class=\"x\">t</span>"
+}
+
+test "items indented with tabs show bullets and boxes" {
+    let text = "- a\n\t- child\n\t- [ ] task\n"
+    assert shown(text, 1) == "\t• child"
+    assert shown(text, 2) == "\t☐ task"
+    assert shown(">\t- a") == "• a"
+}
+
+test "whitespace between nested markers is hidden" {
+    assert shown("> \t> x") == "x"
+    assert shown(">  > x") == "x"
+}
+
+test "a setext heading that starts with a hash keeps it" {
+    assert shown("#hashtag\n===\n") == "#hashtag"
+    assert shown("#hashtag\n===\n", 1) == "gone"
+}
+
+test "an open fence keeps a shorter fence line as its body" {
+    let d = doc_of("````\ncode\n```\n")
+    assert kind(d, 0) == .Some(.Collapsed)
+    assert kind(d, 1) == .None && kind(d, 2) == .None
+}
+
+test "plain lines need no plan" {
+    let d = doc_of("just text\n\n")
+    assert plan(d, 0) == .None && plan(d, 1) == .None && plan(d, 9) == .None
+}
+
+test "fences and setext underlines collapse, rules stay" {
+    let d = doc_of("```rust\nlet x;\n```\n\nTitle\n=====\n\n---\n")
+    assert kind(d, 0) == .Some(.Collapsed) && kind(d, 1) == .None && kind(d, 2) == .Some(.Collapsed)
+    assert kind(d, 4) == .None && kind(d, 5) == .Some(.Collapsed)
+    assert kind(d, 7) == .Some(.Rule)
+}
+
+test "front matter fences collapse and later rules stay" {
+    let d = doc_of("---\ntitle: Hello\ntags: [a, b]\n---\n\nText\n\n---\n")
+    assert kind(d, 0) == .Some(.Collapsed) && kind(d, 3) == .Some(.Collapsed)
+    assert kind(d, 1) == .None && kind(d, 2) == .None
+    assert kind(d, 7) == .Some(.Rule)
+    assert active(d, 1, 1) == Range.new(0, 4)
+}
+
+test "front matter fences collapse with a byte order mark, CRLF or no body after" {
+    for text in ["\u{feff}---\ntitle: Hello\n---\n\nText\n", "---\ntitle: Hello\n---", "---\r\ntitle: Hello\r\n---\r\n\r\nText\r\n"] {
+        let d = doc_of(text)
+        assert kind(d, 0) == .Some(.Collapsed) && kind(d, 1) == .None && kind(d, 2) == .Some(.Collapsed)
+    }
+}
+
+test "bullets and task boxes are drawn as symbols" {
+    let text = "- one\n- [ ] todo\n* [x] done\n1. first\n"
+    assert shown(text, 0) == "• one"
+    assert shown(text, 1) == "☐ todo"
+    assert shown(text, 2) == "☑ done"
+    let d = doc_of(text)
+    assert plan(d, 3) == .None
+    let task: Option<Range> = if plan(d, 1) is .Some(p) { p.task } else { .None }
+    assert task == .Some(Range.new(2, 5))
+}
+
+test "table lines map to their rows" {
+    let d = doc_of("intro\n\n| a | b |\n|---|:-:|\n| 1 | **2** |\n| 3 | 4 |\n\nafter\n")
+    assert kind(d, 2) == .Some(.TableRow { table: 0, row: .Head })
+    assert kind(d, 3) == .Some(.TableRow { table: 0, row: .Delimiter })
+    assert kind(d, 4) == .Some(.TableRow { table: 0, row: .Body(0) })
+    assert kind(d, 5) == .Some(.TableRow { table: 0, row: .Body(1) })
+    assert kind(d, 0) == .None && kind(d, 7) == .None
+    assert plan(d, 4) == .Some(LinePlan { kind: .TableRow { table: 0, row: .Body(0) } })
+}
+
+test "the active block shows its source" {
+    let d = doc_of("# Head\n\n| a |\n|---|\n| **1** |\n\n```\ncode\n```\n")
+    let table = active(d, 4, 4)
+    assert table == Range.new(2, 5)
+    for ix in 0..9 {
+        let p = live_line(d.buffer, d.spans, d.structure, ix, table)
+        assert (p == .None) == (ix != 0 && ix != 6 && ix != 8)
+    }
+    assert active(d, 7, 7) == Range.new(6, 9)
+    assert live_line(d.buffer, d.spans, d.structure, 6, Range.new(6, 9)) == .None
+}
+
+test "a blank line activates only itself" {
+    let d = doc_of("# A\n\n# B\n")
+    assert active(d, 1, 1) == Range.new(1, 2)
+    assert active(d, 0, 2) == Range.new(0, 3)
+}
+
+test "a selection that ends at a line's start leaves that line formatted" {
+    let d = doc_of("# Title\nParagraph\n\nnext\n")
+    assert selected(d, 0, 8) == Range.new(0, 1)
+    assert selected(d, 0, 9) == Range.new(0, 2)
+    assert selected(d, 8, 8) == Range.new(1, 2)
+    assert selected(d, 3, 3) == Range.new(0, 1)
+}
+
+test "a selection that ends at a fence keeps the fence visible" {
+    assert selected(doc_of("above\n```\ncode\n```\n"), 0, 6).contains(1)
+}
+
+test "quote markers take one space and autolinks keep theirs" {
+    let cases: Vec<(str, u64, str)> = [
+        ("> a\n", 0, "a"), (">a\n", 0, "a"), (">  a\n", 0, " a"), ("> > a\n", 0, "a"), (">> a\n", 0, "a"),
+        ("<https://x> next\n", 0, "https://x next"), ("> <https://x> next\n", 0, "https://x next"),
+        ("a <https://x>\tb\n", 0, "a https://x\tb"),
+        ("> See [the long\n> documentation page](https://x)\n", 0, "See the long"),
+        ("> See [the long\n> documentation page](https://x)\n", 1, "documentation page"),
+        ("> > See [a\n> > b](https://x) <https://y> c\n", 0, "See a"),
+        ("> > See [a\n> > b](https://x) <https://y> c\n", 1, "b https://y c"),
+        ("> a <https://x\n> b\n", 0, "a <https://x"), ("> a <https://x\n> b\n", 1, "b"),
+    ]
+    for (text, ix, want) in cases { std.test.assert_eq_str(text, shown(text, ix), want) }
+}
+
+test "escapes, autolinks and reference links show their text" {
+    assert shown("\\*lit\\* 1\\. \\\\") == "*lit* 1. \\"
+    assert shown("<https://x.y> and <me@x.y>.") == "https://x.y and me@x.y."
+    let text = "[text][d] [d][] [d]\n\n[d]: /u\n"
+    assert shown(text) == "text d d"
+    assert shown(text, 2) == ""
+}
+
+test "the backslash of a hard break is hidden" {
+    assert shown("one\\\ntwo\n") == "one"
+    assert shown("one\\\ntwo\n", 1) == "two"
+}
+
+test "a character reference is drawn as one character over its whole range" {
+    let map = display("AT&amp;T &copy;")
+    assert map.text == "AT&T ©"
+    for at in 2..7 { assert map.to_display(at) == 2 }
+    assert map.to_display(7) == 3 && map.to_display(15) == map.text.len()
+    assert map.to_buffer(2) == 2 && map.to_buffer(3) == 7 && map.to_buffer(map.text.len()) == 15
+    for at in 0..6 { assert map.to_display(map.to_buffer(at)) == at }
+
+    let ligature = display("a &fjlig; b")
+    assert ligature.text == "a fj b"
+    // Inside the substitution there is no source offset, so it maps to the end.
+    assert ligature.to_buffer(2) == 2 && ligature.to_buffer(3) == 9 && ligature.to_display(9) == 4
+}
+
+test "display offsets round trip" {
+    let map = display("a **b** [t](u)")
+    assert map.text == "a b t"
+    for (at, want) in [(0u64, 0u64), (2, 2), (4, 2), (5, 3), (14, 5)] { assert map.to_display(at) == want }
+    for (at, want) in [(2u64, 2u64), (3, 5), (4, 8), (5, 10)] { assert map.to_buffer(at) == want }
+    for at in 0..map.text.len() + 1 { assert map.to_display(map.to_buffer(at)) == at }
+    let bold = display("**b**")
+    assert bold.to_buffer(0) == 2 && bold.to_buffer(1) == 3
+}
+
+test "a wider symbol shifts what follows" {
+    let map = DisplayLine.new("- x", [Replace { range: Range.new(0, 1), with: "•" }])
+    assert map.text == "• x"
+    assert map.to_display(1) == 3 && map.to_buffer(0) == 0 && map.to_buffer(4) == 2
+}
+
+test "a task box absorbs only a bullet right before it" {
+    assert shown("- > 1. [ ] task") == "• 1. ☐ task"
+    assert shown("* > 2) [x] y") == "• 2) ☑ y"
+    assert shown("+ > 1. [x] t") == "• 1. ☑ t"
+    assert shown("- 1. [ ] x") == "• 1. ☐ x"
+    assert shown("- [ ] x") == "☐ x"
+    assert shown("> - [x] q") == "☑ q"
+}
+
+test "an empty heading keeps a visible line" {
+    for text in ["#", "## ", "# \n\npara\n"] {
+        assert kind(doc_of(text), 0) == .Some(.Text)
+        assert shown(text) == ""
+    }
+}
+
+test "an empty code block keeps its fences" {
+    let d = doc_of("```\n```\n\n~~~rust\n~~~\n\n```\n")
+    for ix in [0u64, 1, 3, 4, 6] { assert kind(d, ix) != .Some(.Collapsed) }
+    let blank = doc_of("```\n\n```\n")
+    assert kind(blank, 0) == .Some(.Collapsed) && kind(blank, 1) == .None && kind(blank, 2) == .Some(.Collapsed)
+}
+
+/// Every line made of four block prefixes: replacements are sorted and apart, and the offsets
+/// round trip on character boundaries.
+@timeout(ms: 60000)
+test "plans are well formed for every mix of prefixes" {
+    let prefixes = ["- ", "* ", "+ ", "1. ", "2) ", "> ", "[ ] ", "[x] ", "# ", "  ", "\t", "**"]
+    let tails = ["text é ⌘ 😀", "**b é** `⌘` [😀](u)", "", "---", "```", "&copy;\\*&amp;<a@b.c>&fjlig;"]
+    let all = ""
+    for i in 0..12 * 12 * 12 * 12 {
+        let line = "${prefixes[i % 12]}${prefixes[i / 12 % 12]}${prefixes[i / 144 % 12]}${prefixes[i / 1728]}${tails[i % 6]}"
+        check_well_formed(line)
+        all.push(line)
+        all.push("\n")
+    }
+    check_well_formed(all)
+}
+
+priv fn is_boundary(s: str, at: u64) -> bool {
+    let b: [u8] = s
+    at == b.len || (at < b.len && (b[at] & 0xC0) != 0x80)
+}
+
+priv fn check_well_formed(text: str) needs { std.test.Asserts } {
+    let d = doc_of(text)
+    for ix in 0..d.buffer.line_count() {
+        let .Some(p) = plan(d, ix) else { continue }
+        let line = d.buffer.line(ix)
+        let floor: u64 = 0
+        for r in p.replace {
+            assert floor <= r.range.start && r.range.start < r.range.end && r.range.end <= line.len()
+            assert is_boundary(line, r.range.start) && is_boundary(line, r.range.end)
+            floor = r.range.end
+        }
+        if p.task is .Some(task) {
+            let box: view str = line[task.start..task.end]
+            assert box == "[ ]" || box == "[x]" || box == "[X]"
+        }
+        let map = DisplayLine.new(line, p.replace)
+        for at in 0..line.len() + 1 { if is_boundary(line, at) { assert is_boundary(map.text, map.to_display(at)) } }
+        for at in 0..map.text.len() + 1 {
+            if !is_boundary(map.text, at) { continue }
+            let back = map.to_buffer(at)
+            assert is_boundary(line, back)
+            let want = at
+            for s in map.segments { if s.substituted && s.display.start < at && at < s.display.end { want = s.display.end } }
+            assert map.to_display(back) == want
+        }
+    }
+}

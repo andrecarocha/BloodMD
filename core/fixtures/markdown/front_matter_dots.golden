@@ -1,0 +1,32 @@
+front 0..20
+words 1 minutes 1
+span 0..6 code_block,syntax
+span 6..15 code_block,meta
+span 15..20 code_block,syntax
+span 20..21 plain
+span 21..28 h2
+span 28..32 h2,syntax
+block 0..20
+block 21..32
+collapsed 0
+collapsed 15
+collapsed 28
+heading 2 21 "Setext"
+line 0 0..5 collapsed active 0..3
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 1 6..14 source active 0..3 selected 0..3
+line 2 15..20 collapsed active 0..3 selected 0..3
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 3 21..27 source active 3..5 selected 0..3 heading 0
+line 4 28..31 collapsed active 3..5 selected 3..5 heading 0
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 5 32..32 source active 5..6 selected 3..5 heading 0

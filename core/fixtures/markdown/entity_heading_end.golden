@@ -1,0 +1,36 @@
+words 4 minutes 1
+span 0..2 h1,syntax
+span 2..12 h1
+span 12..13 plain
+span 13..16 h2,syntax
+span 16..25 h2
+span 25..26 plain
+span 26..30 h3,syntax
+span 30..38 h3
+block 0..12
+block 13..25
+block 26..38
+heading 1 0 "…"
+heading 2 13 "a &"
+heading 3 26 "©"
+entity 30..36 "©"
+line 0 0..11 text active 0..2 heading 0
+  replace 0..2 ""
+  shown "&hellip;\x0c"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9
+  to_buffer 2 3 4 5 6 7 8 9 10 11
+line 1 11..11 source active 0..2 selected 0..2 heading 0
+line 2 12..12 source active 2..3 selected 0..2 heading 0
+line 3 13..24 text active 3..4 selected 2..3 heading 1
+  replace 0..3 ""
+  shown "a &amp;\t"
+  to_display 0 0 0 0 1 2 3 4 5 6 7 8
+  to_buffer 3 4 5 6 7 8 9 10 11
+line 4 25..25 source active 4..5 selected 3..4 heading 1
+line 5 26..37 text active 5..6 selected 4..5 heading 2
+  replace 0..4 ""
+  replace 4..10 "©"
+  shown "© "
+  to_display 0 0 0 0 0 0 0 0 0 0 2 3
+  to_buffer 4 10 10 11
+line 6 38..38 source active 6..7 selected 5..6 heading 2

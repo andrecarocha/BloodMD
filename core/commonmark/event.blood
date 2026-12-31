@@ -1,0 +1,88 @@
+namespace core.commonmark
+
+/// An element's start, its end, or an item with neither. `node` holds its details.
+@derive(Copy)
+pub struct Event {
+    pub kind: Kind
+    /// The end of an element whose start came before.
+    pub ends: bool
+    pub start: u64
+    pub end: u64
+    pub node: u64
+}
+
+/// Whether `kind` is an element with a start and an end.
+pub fn Kind.is_element(kind: Kind) -> bool {
+    match kind {
+        .Emphasis | .Strong | .Strikethrough | .Link | .Image | .Paragraph | .Heading | .FencedCode => true,
+        .IndentedCode | .HtmlBlock | .BlockQuote | .List | .ListItem | .FootnoteDefinition => true,
+        .Table | .TableHead | .TableRow | .TableCell => true,
+        _ => false,
+    }
+}
+
+pub fn Parser.new(b: [u8]) -> Parser {
+    let p = parse_blocks(b)
+    p.spine.clear()
+    p.quotes.clear()
+    p.cur = if p.nodes.len() > 1 { 1 } else { 0 }
+    p
+}
+
+pub fn Parser.has_links(p: Parser) -> bool { p.links.len() > 0 }
+
+/// The next event in document order. `b` must be the text the parser was made from.
+pub fn Parser.next(mut p: Parser, b: [u8]) -> Option<Event> {
+    loop {
+        if p.cur == 0 {
+            if p.spine.is_empty() { return .None }
+            let ix = ascend(mut p)
+            let node = p.nodes[ix]
+            p.cur = node.next
+            if node.kind is .TightParagraph { continue }
+            return .Some(Event { kind: node.kind, ends: true, start: node.start, end: node.end, node: ix })
+        }
+        let ix = p.cur
+        match p.nodes[ix].kind {
+            .TightParagraph => {
+                descend(mut p)
+                continue
+            }
+            .MaybeEmphasis | .MaybeCode | .MaybeHtml | .MaybeLinkOpen | .MaybeLinkClose | .MaybeImage => resolve_inlines(mut p, b),
+            _ => {}
+        }
+        let node = p.nodes[ix]
+        if node.kind.is_element() { descend(mut p) } else { p.cur = node.next }
+        return .Some(Event { kind: node.kind, ends: false, start: node.start, end: node.end, node: ix })
+    }
+}
+
+/// The text that a code span, inline HTML or a character reference stands for.
+pub fn Parser.text_of(p: Parser, b: [u8], node: Node) -> str {
+    match node.kind {
+        .Backslash => return "\\",
+        .Entity => {
+            let out: [u8; 6] = [0; 6]
+            let (_, n) = decode_entity(b, node.start, mut out)
+            return std.text.from_utf8_lossy(out[0..n])
+        }
+        _ => {}
+    }
+    if node.n > 0 && !(node.kind is .Text) { return p.strings[node.n - 1].clone() }
+    if !(node.kind is .Code) { return std.text.from_utf8_lossy(b[node.start..node.end]) }
+    let from = skip_char(b, node.start, '`')
+    // The last element of an ATX heading takes the whitespace after it into its range.
+    let to = node.end
+    while b[to - 1] != '`' { to -= 1 }
+    to -= from - node.start
+    std.text.from_utf8_lossy(trim_code(b[from..to]))
+}
+
+/// The label of the footnote reference at `node`, in the current element.
+pub fn Parser.footnote_text(p: Parser, b: [u8], node: Node) -> str {
+    let out: Vec<u8> = []
+    match label(p, b, node.start + 2, .Stop, mut out) {
+        .Some(found) => std.text.from_utf8_lossy(out[found.from..found.to]),
+        .None => "",
+    }
+}

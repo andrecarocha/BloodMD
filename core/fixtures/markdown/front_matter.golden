@@ -1,0 +1,67 @@
+front 0..33
+words 10 minutes 1
+span 0..4 code_block,syntax
+span 4..30 code_block,meta
+span 30..33 code_block,syntax
+span 33..35 plain
+span 35..37 h1,syntax
+span 37..50 h1
+span 50..63 plain
+span 63..67 syntax
+span 67..72 plain
+span 72..73 link,syntax
+span 73..77 link
+span 77..81 link,syntax
+span 81..84 plain
+span 84..100 syntax
+span 100..101 plain
+block 0..33
+block 35..50
+block 51..62
+block 63..67
+block 68..83
+block 84..100
+rule 63
+collapsed 0
+collapsed 30
+heading 1 35 "Real heading"
+line 0 0..3 collapsed active 0..4
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 1 4..16 source active 0..4 selected 0..4
+line 2 17..29 source active 0..4 selected 0..4
+line 3 30..33 collapsed active 0..4 selected 0..4
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 4 34..34 source active 4..5 selected 0..4
+line 5 35..49 text active 5..6 selected 4..5 heading 0
+  replace 0..2 ""
+  shown "Real heading"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12 13 14
+line 6 50..50 source active 6..7 selected 5..6 heading 0
+line 7 51..61 source active 7..8 selected 6..7 heading 0
+line 8 62..62 source active 8..9 selected 7..8 heading 0
+line 9 63..66 rule active 9..10 selected 8..9 heading 0
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 10 67..67 source active 10..11 selected 9..10 heading 0
+line 11 68..82 text active 11..12 selected 10..11 heading 0
+  replace 4..5 ""
+  replace 9..13 ""
+  shown "See docs."
+  to_display 0 1 2 3 4 4 5 6 7 8 8 8 8 8 9
+  to_buffer 0 1 2 3 4 6 7 8 9 14
+line 12 83..83 source active 12..13 selected 11..12 heading 0
+line 13 84..100 text active 13..14 selected 12..13 heading 0
+  replace 0..16 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  to_buffer 16
+line 14 101..101 source active 14..15 selected 13..14 heading 0

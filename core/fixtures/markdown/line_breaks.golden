@@ -1,0 +1,59 @@
+words 15 minutes 1
+span 0..28 plain
+span 28..29 list_marker
+span 29..35 plain
+span 35..37 h1,syntax
+span 37..39 h1
+span 39..45 plain
+span 45..46 code,syntax
+span 46..49 code
+span 49..50 code,syntax
+span 50..52 plain
+span 52..53 quote,syntax
+span 53..60 quote
+block 0..28
+block 28..35
+block 35..39
+block 39..44
+block 45..51
+block 52..60
+heading 1 35 "h"
+line 0 0..3 source active 0..7
+line 1 3..6 source active 0..7 selected 0..7
+line 2 6..11 source active 0..7 selected 0..7
+line 3 11..16 source active 0..7 selected 0..7
+line 4 16..21 source active 0..7 selected 0..7
+line 5 21..24 source active 0..7 selected 0..7
+line 6 24..27 source active 0..7 selected 0..7
+line 7 28..32 text active 7..10 selected 0..7
+  replace 0..1 "•"
+  shown "• a\r"
+  to_display 0 3 4 5 6
+  to_buffer 0 1 1 1 2 3 4
+line 8 32..33 source active 7..10 selected 7..10
+line 9 34..34 source active 7..10 selected 7..10
+line 10 35..39 text active 10..11 selected 7..10 heading 0
+  replace 0..2 ""
+  shown "h\r"
+  to_display 0 0 0 1 2
+  to_buffer 2 3 4
+line 11 39..43 source active 11..12 selected 10..11 heading 0
+line 12 44..44 source active 12..13 selected 11..12 heading 0
+line 13 45..48 text active 13..15 selected 12..13 heading 0
+  replace 0..1 ""
+  shown "a\r"
+  to_display 0 0 1 2
+  to_buffer 1 2 3
+line 14 48..50 text active 13..15 selected 13..15 heading 0
+  replace 1..2 ""
+  shown "b"
+  to_display 0 1 1
+  to_buffer 0 1
+line 15 51..51 source active 15..16 selected 13..15 heading 0
+line 16 52..56 text active 16..18 selected 15..16 heading 0
+  replace 0..2 ""
+  shown "x\r"
+  to_display 0 0 0 1 2
+  to_buffer 2 3 4
+line 17 56..59 source active 16..18 selected 16..18 heading 0
+line 18 60..60 source active 18..19 selected 16..18 heading 0

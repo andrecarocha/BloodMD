@@ -1,0 +1,165 @@
+words 25 minutes 1
+span 0..1 list_marker
+span 1..2 plain
+span 2..5 list_marker
+span 5..11 plain
+span 11..12 list_marker
+span 12..13 plain
+span 13..16 list_marker
+span 16..22 plain
+span 22..23 list_marker
+span 23..24 plain
+span 24..27 list_marker
+span 27..32 plain
+span 32..33 list_marker
+span 33..34 plain
+span 34..37 list_marker
+span 37..38 plain
+span 38..39 list_marker
+span 39..46 plain
+span 46..47 list_marker
+span 47..55 plain
+span 55..57 list_marker
+span 57..58 plain
+span 58..61 list_marker
+span 61..71 plain
+span 71..72 list_marker
+span 72..73 plain
+span 73..76 list_marker
+span 76..84 plain
+span 84..85 list_marker
+span 85..86 plain
+span 86..89 list_marker
+span 89..95 plain
+span 95..96 quote,syntax
+span 96..97 quote
+span 97..98 quote,list_marker
+span 98..99 quote
+span 99..102 quote,list_marker
+span 102..110 quote
+span 110..111 plain
+span 111..112 list_marker
+span 112..113 plain
+span 113..114 quote,syntax
+span 114..115 quote
+span 115..117 quote,list_marker
+span 117..118 quote
+span 118..121 quote,list_marker
+span 121..127 quote
+span 127..128 list_marker
+span 128..129 plain
+span 129..130 quote,syntax
+span 130..131 quote
+span 131..133 quote,list_marker
+span 133..134 quote
+span 134..137 quote,list_marker
+span 137..140 quote
+span 140..141 list_marker
+span 141..142 plain
+span 142..144 list_marker
+span 144..145 plain
+span 145..148 list_marker
+span 148..167 plain
+block 0..22
+block 22..32
+block 32..38
+block 38..55
+block 55..71
+block 71..95
+block 95..110
+block 111..127
+block 127..140
+block 140..152
+block 152..167
+line 0 0..10 text active 0..2
+  replace 0..2 ""
+  replace 2..5 "☐"
+  task 2..5
+  shown "☐ open"
+  to_display 0 0 0 0 0 3 4 5 6 7 8
+  to_buffer 2 5 5 5 6 7 8 9 10
+line 1 11..21 text active 0..2 selected 0..2
+  replace 0..2 ""
+  replace 2..5 "☑"
+  task 2..5
+  shown "☑ done"
+  to_display 0 0 0 0 0 3 4 5 6 7 8
+  to_buffer 2 5 5 5 6 7 8 9 10
+line 2 22..31 text active 2..3 selected 0..2
+  replace 0..2 ""
+  replace 2..5 "☑"
+  task 2..5
+  shown "☑ big"
+  to_display 0 0 0 0 0 3 4 5 6 7
+  to_buffer 2 5 5 5 6 7 8 9
+line 3 32..37 text active 3..4 selected 2..3
+  replace 0..2 ""
+  replace 2..5 "☐"
+  task 2..5
+  shown "☐"
+  to_display 0 0 0 0 0 3
+  to_buffer 2 5 5 5
+line 4 38..45 text active 4..6 selected 3..4
+  replace 0..1 "•"
+  shown "• [x]no"
+  to_display 0 3 4 5 6 7 8 9
+  to_buffer 0 1 1 1 2 3 4 5 6 7
+line 5 46..54 text active 4..6 selected 4..6
+  replace 0..1 "•"
+  shown "• [y] no"
+  to_display 0 3 4 5 6 7 8 9 10
+  to_buffer 0 1 1 1 2 3 4 5 6 7 8
+line 6 55..70 text active 6..7 selected 4..6
+  replace 3..6 "☐"
+  task 3..6
+  shown "1. ☐ numbered"
+  to_display 0 1 2 3 3 3 6 7 8 9 10 11 12 13 14 15
+  to_buffer 0 1 2 3 6 6 6 7 8 9 10 11 12 13 14 15
+line 7 71..83 text active 7..10 selected 6..7
+  replace 0..2 ""
+  replace 2..5 "☐"
+  task 2..5
+  shown "☐   wide"
+  to_display 0 0 0 0 0 3 4 5 6 7 8 9 10
+  to_buffer 2 5 5 5 6 7 8 9 10 11 12
+line 8 84..93 text active 7..10 selected 7..10
+  replace 0..1 "•"
+  shown "• [\t] tab"
+  to_display 0 3 4 5 6 7 8 9 10 11
+  to_buffer 0 1 1 1 2 3 4 5 6 7 8 9
+line 9 94..94 source active 7..10 selected 7..10
+line 10 95..109 text active 10..11 selected 7..10
+  replace 0..2 ""
+  replace 2..4 ""
+  replace 4..7 "☑"
+  task 4..7
+  shown "☑ quoted"
+  to_display 0 0 0 0 0 0 0 3 4 5 6 7 8 9 10
+  to_buffer 4 7 7 7 8 9 10 11 12 13 14
+line 11 110..110 source active 11..12 selected 10..11
+line 12 111..126 text active 12..13 selected 11..12
+  replace 0..1 "•"
+  replace 2..4 ""
+  replace 7..10 "☐"
+  task 7..10
+  shown "• 1. ☐ deep"
+  to_display 0 3 4 4 4 5 6 7 7 7 10 11 12 13 14 15
+  to_buffer 0 1 1 1 2 5 6 7 10 10 10 11 12 13 14 15
+line 13 127..139 text active 13..14 selected 12..13
+  replace 0..1 "•"
+  replace 2..4 ""
+  replace 7..10 "☑"
+  task 7..10
+  shown "• 2) ☑ y"
+  to_display 0 3 4 4 4 5 6 7 7 7 10 11 12
+  to_buffer 0 1 1 1 2 5 6 7 10 10 10 11 12
+line 14 140..150 text active 14..16 selected 13..14
+  replace 0..1 "•"
+  replace 5..8 "☐"
+  task 5..8
+  shown "• 1. ☐ x"
+  to_display 0 3 4 5 6 7 7 7 10 11 12
+  to_buffer 0 1 1 1 2 3 4 5 8 8 8 9 10
+line 15 151..151 source active 14..16 selected 14..16
+line 16 152..166 source active 16..17 selected 14..16
+line 17 167..167 source active 17..18 selected 16..17

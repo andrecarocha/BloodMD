@@ -1,0 +1,175 @@
+words 23 minutes 1
+span 0..1 quote,syntax
+span 1..7 quote
+span 7..8 quote,syntax
+span 8..20 quote
+span 20..22 plain
+span 22..23 quote,syntax
+span 23..24 quote
+span 24..25 quote,syntax
+span 25..34 quote
+span 34..35 quote,syntax
+span 35..36 quote
+span 36..37 quote,syntax
+span 37..44 quote
+span 44..45 quote,syntax
+span 45..53 quote
+span 53..55 plain
+span 55..56 quote,syntax
+span 56..66 quote
+span 66..67 quote,syntax
+span 67..69 quote
+span 69..70 quote,syntax
+span 70..84 quote
+span 84..86 plain
+span 86..87 quote,syntax
+span 87..93 quote
+span 93..94 quote,syntax
+span 94..96 quote
+span 96..97 quote,syntax
+span 97..106 quote
+span 106..107 quote,syntax
+span 107..109 quote
+span 109..110 quote,syntax
+span 110..116 quote
+span 116..118 plain
+span 118..121 quote,syntax
+span 121..129 quote
+span 129..131 plain
+span 131..132 quote,syntax
+span 132..145 quote
+span 145..147 plain
+span 147..148 quote,syntax
+span 148..155 quote
+span 155..156 quote,syntax
+span 156..160 quote
+span 160..162 plain
+span 162..163 quote,syntax
+span 163..164 quote
+span 164..166 h1,quote,syntax
+span 166..169 h1,quote
+span 169..170 quote,syntax
+span 170..171 quote
+span 171..172 quote,list_marker
+span 172..179 quote
+span 179..180 quote,syntax
+span 180..189 quote
+span 189..190 quote,syntax
+span 190..191 quote
+span 191..193 quote,list_marker
+span 193..197 quote
+block 0..20
+block 22..53
+block 55..84
+block 86..116
+block 118..129
+block 131..145
+block 147..160
+block 162..197
+heading 1 164 "h"
+line 0 0..5 text active 0..3
+  replace 0..2 ""
+  shown "one"
+  to_display 0 0 0 1 2 3
+  to_buffer 2 3 4 5
+line 1 7..12 text active 0..3 selected 0..3
+  replace 0..2 ""
+  shown "two"
+  to_display 0 0 0 1 2 3
+  to_buffer 2 3 4 5
+line 2 14..18 source active 0..3 selected 0..3
+line 3 20..20 source active 3..4 selected 0..3
+line 4 22..32 text active 4..7 selected 3..4
+  replace 0..4 ""
+  shown "nested"
+  to_display 0 0 0 0 0 1 2 3 4 5 6
+  to_buffer 4 5 6 7 8 9 10
+line 5 34..42 text active 4..7 selected 4..7
+  replace 0..4 ""
+  shown "more"
+  to_display 0 0 0 0 0 1 2 3 4
+  to_buffer 4 5 6 7 8
+line 6 44..51 text active 4..7 selected 4..7
+  replace 0..2 ""
+  shown "outer"
+  to_display 0 0 0 1 2 3 4 5
+  to_buffer 2 3 4 5 6 7
+line 7 53..53 source active 7..8 selected 4..7
+line 8 55..64 text active 8..11 selected 7..8
+  replace 0..1 ""
+  shown "no space"
+  to_display 0 0 1 2 3 4 5 6 7 8
+  to_buffer 1 2 3 4 5 6 7 8 9
+line 9 66..67 text active 8..11 selected 8..11
+  replace 0..1 ""
+  shown ""
+  to_display 0 0
+  to_buffer 1
+line 10 69..82 text active 8..11 selected 8..11
+  replace 0..2 ""
+  shown "after blank"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10 11
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12 13
+line 11 84..84 source active 11..12 selected 8..11
+line 12 86..91 text active 12..15 selected 11..12
+  replace 0..2 ""
+  shown "tab"
+  to_display 0 0 0 1 2 3
+  to_buffer 2 3 4 5
+line 13 93..104 text active 12..15 selected 12..15
+  replace 0..5 ""
+  shown "spaced"
+  to_display 0 0 0 0 0 0 1 2 3 4 5 6
+  to_buffer 5 6 7 8 9 10 11
+line 14 106..114 text active 12..15 selected 12..15
+  replace 0..5 ""
+  shown "two"
+  to_display 0 0 0 0 0 0 1 2 3
+  to_buffer 5 6 7 8
+line 15 116..116 source active 15..16 selected 12..15
+line 16 118..127 text active 16..17 selected 15..16
+  replace 0..4 ""
+  shown "three"
+  to_display 0 0 0 0 0 1 2 3 4 5
+  to_buffer 4 5 6 7 8 9
+line 17 129..129 source active 17..18 selected 16..17
+line 18 131..134 text active 18..20 selected 17..18
+  replace 0..2 ""
+  shown "a"
+  to_display 0 0 0 1
+  to_buffer 2 3
+line 19 136..143 source active 18..20 selected 18..20
+line 20 145..145 source active 20..21 selected 18..20
+line 21 147..150 text active 21..23 selected 20..21
+  replace 0..2 ""
+  shown "a"
+  to_display 0 0 0 1
+  to_buffer 2 3
+line 22 152..158 text active 21..23 selected 21..23
+  replace 3..5 ""
+  shown "   b"
+  to_display 0 1 2 3 3 3 4
+  to_buffer 0 1 2 3 6
+line 23 160..160 source active 23..24 selected 21..23
+line 24 162..167 text active 24..28 selected 23..24
+  replace 0..4 ""
+  shown "h"
+  to_display 0 0 0 0 0 1
+  to_buffer 4 5
+line 25 169..177 text active 24..28 selected 24..28 heading 0
+  replace 0..2 ""
+  replace 2..3 "•"
+  shown "• item"
+  to_display 0 0 0 3 4 5 6 7 8
+  to_buffer 2 3 3 3 4 5 6 7 8
+line 26 179..187 text active 24..28 selected 24..28 heading 0
+  replace 0..2 ""
+  shown "  more"
+  to_display 0 0 0 1 2 3 4 5 6
+  to_buffer 2 3 4 5 6 7 8
+line 27 189..195 text active 24..28 selected 24..28 heading 0
+  replace 0..2 ""
+  shown "1. n"
+  to_display 0 0 0 1 2 3 4
+  to_buffer 2 3 4 5 6
+line 28 197..197 source active 28..29 selected 24..28 heading 0

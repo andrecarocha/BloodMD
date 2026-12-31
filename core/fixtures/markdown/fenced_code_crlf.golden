@@ -1,0 +1,215 @@
+words 18 minutes 1
+span 0..9 code_block,syntax
+span 9..21 code_block
+span 21..24 code_block,syntax
+span 24..28 plain
+span 28..33 code_block,syntax
+span 33..44 code_block
+span 44..48 code_block,syntax
+span 48..52 plain
+span 52..60 code_block,syntax
+span 60..64 plain
+span 64..76 code_block,syntax
+span 76..80 plain
+span 80..85 code_block,syntax
+span 85..87 code_block
+span 87..90 code_block,syntax
+span 90..96 plain
+span 96..101 code_block,syntax
+span 101..123 code_block
+span 123..128 code_block,syntax
+span 128..132 plain
+span 132..137 code_block,syntax
+span 137..152 code_block
+span 152..155 code_block,syntax
+span 155..180 plain
+span 180..181 quote,syntax
+span 181..182 quote
+span 182..188 code_block,quote,syntax
+span 188..192 code_block,quote
+span 192..197 code_block,quote,syntax
+span 197..199 quote
+span 199..201 plain
+span 201..202 quote,syntax
+span 202..203 quote
+span 203..208 code_block,quote,syntax
+span 208..215 plain
+span 215..216 list_marker
+span 216..217 plain
+span 217..222 code_block,syntax
+span 222..233 code_block
+span 233..238 code_block,syntax
+span 238..240 plain
+span 240..241 list_marker
+span 241..242 plain
+span 242..247 code_block,syntax
+span 247..249 code_block
+span 249..255 code_block,syntax
+span 255..274 code_block
+block 0..24
+block 28..48
+block 52..60
+block 64..76
+block 80..90
+block 96..128
+block 132..155
+block 159..178
+block 180..199
+block 201..208
+block 208..213
+block 215..249
+block 249..274
+collapsed 0
+collapsed 21
+collapsed 28
+collapsed 44
+collapsed 80
+collapsed 87
+collapsed 96
+collapsed 123
+collapsed 132
+collapsed 152
+collapsed 182
+collapsed 192
+collapsed 217
+collapsed 233
+collapsed 242
+collapsed 249
+line 0 0..7 collapsed active 0..3
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 1 9..19 source active 0..3 selected 0..3
+line 2 21..24 collapsed active 0..3 selected 0..3
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 3 26..26 source active 3..4 selected 0..3
+line 4 28..31 collapsed active 4..8 selected 3..8
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 5 33..37 source active 4..8 selected 4..8
+line 6 39..42 source active 4..8 selected 4..8
+line 7 44..48 collapsed active 4..8 selected 4..8
+  replace 0..4 ""
+  shown ""
+  to_display 0 0 0 0 0
+  to_buffer 4
+line 8 50..50 source active 8..9 selected 4..8
+line 9 52..55 text active 9..11 selected 8..9
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 10 57..60 text active 9..11 selected 9..11
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 11 62..62 source active 11..12 selected 9..11
+line 12 64..71 text active 12..14 selected 11..12
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 13 73..76 text active 12..14 selected 12..14
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 14 78..78 source active 14..15 selected 12..14
+line 15 80..83 collapsed active 15..18 selected 14..18
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 16 85..85 source active 15..18 selected 15..18
+line 17 87..90 collapsed active 15..18 selected 15..18
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 18 92..92 source active 18..19 selected 15..18
+line 19 94..99 collapsed active 19..23 selected 18..23
+  replace 2..5 ""
+  shown "  "
+  to_display 0 1 2 2 2 2
+  to_buffer 0 1 2
+line 20 101..111 source active 19..23 selected 19..23
+line 21 113..121 source active 19..23 selected 19..23
+line 22 123..128 collapsed active 19..23 selected 19..23
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 23 130..130 source active 23..24 selected 19..23
+line 24 132..135 collapsed active 24..28 selected 23..28
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 25 137..141 source active 24..28 selected 24..28
+line 26 143..150 source active 24..28 selected 24..28
+line 27 152..155 collapsed active 24..28 selected 24..28
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 28 157..157 source active 28..29 selected 24..28
+line 29 159..166 source active 29..31 selected 28..29
+line 30 168..176 source active 29..31 selected 29..31
+line 31 178..178 source active 31..32 selected 29..31
+line 32 180..185 collapsed active 32..35 selected 31..35
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 33 187..190 text active 32..35 selected 32..35
+  replace 0..2 ""
+  shown "x"
+  to_display 0 0 0 1
+  to_buffer 2 3
+line 34 192..197 collapsed active 32..35 selected 32..35
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 35 199..199 source active 35..36 selected 32..35
+line 36 201..206 text active 36..37 selected 35..36
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 37 208..211 source active 37..38 selected 36..37
+line 38 213..213 source active 38..39 selected 37..38
+line 39 215..220 text active 39..44 selected 38..39
+  replace 0..1 "•"
+  replace 2..5 ""
+  shown "• "
+  to_display 0 3 4 4 4 4
+  to_buffer 0 1 1 1 2
+line 40 222..231 source active 39..44 selected 39..44
+line 41 233..238 collapsed active 39..44 selected 39..44
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 42 240..245 text active 39..44 selected 39..44
+  replace 0..1 "•"
+  replace 2..5 ""
+  shown "• "
+  to_display 0 3 4 4 4 4
+  to_buffer 0 1 1 1 2
+line 43 247..247 source active 39..44 selected 39..44
+line 44 249..253 collapsed active 44..47 selected 39..47
+  replace 0..4 ""
+  shown ""
+  to_display 0 0 0 0 0
+  to_buffer 4
+line 45 255..267 source active 44..47 selected 44..47
+line 46 269..272 source active 44..47 selected 44..47
+line 47 274..274 source active 47..48 selected 44..47

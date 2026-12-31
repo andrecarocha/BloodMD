@@ -1,0 +1,19 @@
+front 0..20
+words 0 minutes 1
+span 0..4 code_block,syntax
+span 4..17 code_block,meta
+span 17..20 code_block,syntax
+block 0..20
+collapsed 0
+collapsed 17
+line 0 0..3 collapsed active 0..3
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 1 4..16 source active 0..3 selected 0..3
+line 2 17..20 collapsed active 0..3 selected 0..3
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3

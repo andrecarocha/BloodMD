@@ -1,0 +1,71 @@
+words 34 minutes 1
+span 0..101 plain
+span 101..105 code_block,syntax
+span 105..114 code_block
+span 114..121 code_block,syntax
+span 121..141 plain
+span 141..142 list_marker
+span 142..159 plain
+span 159..160 quote,syntax
+span 160..176 quote
+span 176..177 quote,syntax
+span 177..183 quote
+span 183..237 plain
+block 0..48
+block 49..60
+block 60..122
+block 122..127
+block 128..141
+block 141..159
+block 159..183
+block 184..202
+block 203..215
+block 215..237
+collapsed 101
+collapsed 114
+line 0 0..47 source active 0..1
+line 1 48..48 source active 1..2 selected 0..1
+line 2 49..59 source active 2..3 selected 1..2
+line 3 60..74 source active 3..11 selected 2..3
+line 4 75..85 source active 3..11 selected 3..11
+line 5 86..86 source active 3..11 selected 3..11
+line 6 87..95 source active 3..11 selected 3..11
+line 7 96..96 source active 3..11 selected 3..11
+line 8 97..104 collapsed active 3..11 selected 3..11
+  replace 4..7 ""
+  shown "    "
+  to_display 0 1 2 3 4 4 4 4
+  to_buffer 0 1 2 3 4
+line 9 105..113 source active 3..11 selected 3..11
+line 10 114..121 collapsed active 3..11 selected 3..11
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 11 122..126 source active 11..12 selected 3..11
+line 12 127..127 source active 12..13 selected 11..12
+line 13 128..139 source active 13..15 selected 12..13
+line 14 140..140 source active 13..15 selected 13..15
+line 15 141..157 text active 15..17 selected 13..15
+  replace 0..1 "•"
+  shown "• [^li]: in list"
+  to_display 0 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+  to_buffer 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+line 16 158..158 source active 15..17 selected 15..17
+line 17 159..175 text active 17..19 selected 15..17
+  replace 0..2 ""
+  shown "[^q]: in quote"
+  to_display 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14
+  to_buffer 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+line 18 176..182 text active 17..19 selected 17..19
+  replace 0..2 ""
+  shown "more"
+  to_display 0 0 0 1 2 3 4
+  to_buffer 2 3 4 5 6
+line 19 183..183 source active 19..20 selected 17..19
+line 20 184..201 source active 20..21 selected 19..20
+line 21 202..202 source active 21..22 selected 20..21
+line 22 203..214 source active 22..23 selected 21..22
+line 23 215..229 source active 23..25 selected 22..23
+line 24 230..236 source active 23..25 selected 23..25
+line 25 237..237 source active 25..26 selected 23..25

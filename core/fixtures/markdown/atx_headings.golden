@@ -1,0 +1,142 @@
+words 14 minutes 1
+span 0..2 h1,syntax
+span 2..6 h1
+span 6..9 h2,syntax
+span 9..16 h2
+span 16..22 h3,syntax
+span 22..37 h3
+span 37..42 h4,syntax
+span 42..48 h4
+span 48..49 h4,syntax
+span 49..51 h4
+span 51..57 h5,syntax
+span 57..63 h5
+span 63..70 h6,syntax
+span 70..74 h6
+span 74..88 plain
+span 88..89 h1,syntax
+span 89..90 h1
+span 90..93 h2,syntax
+span 93..94 h2
+span 94..103 plain
+span 103..104 h1,syntax
+span 104..109 h1
+span 109..111 plain
+span 111..114 h2,syntax
+span 114..123 h2
+span 123..127 plain
+span 127..134 code_block
+span 134..136 h1,syntax
+span 136..139 h1
+span 139..142 h1,syntax
+span 142..152 h1
+span 152..156 h3,syntax
+span 156..160 h3
+span 160..162 h1,syntax
+span 162..168 h1
+block 0..6
+block 6..16
+block 16..37
+block 37..51
+block 51..63
+block 63..74
+block 74..88
+block 88..90
+block 90..94
+block 94..103
+block 103..109
+block 111..123
+block 127..134
+block 134..139
+block 139..152
+block 152..160
+block 160..168
+heading 1 0 "One"
+heading 2 6 "Two"
+heading 3 16 "Three"
+heading 4 37 "Four ##"
+heading 5 51 "Five\\"
+heading 6 63 "Six"
+heading 1 88 ""
+heading 2 90 ""
+heading 1 103 "tab"
+heading 2 111 "Indented"
+heading 1 134 "a#"
+heading 1 139 "# escaped"
+heading 3 152 ""
+heading 1 160 "x \t##"
+line 0 0..5 text active 0..1 heading 0
+  replace 0..2 ""
+  shown "One"
+  to_display 0 0 0 1 2 3
+  to_buffer 2 3 4 5
+line 1 6..15 text active 1..2 selected 0..1 heading 1
+  replace 0..3 ""
+  shown "Two ##"
+  to_display 0 0 0 0 1 2 3 4 5 6
+  to_buffer 3 4 5 6 7 8 9
+line 2 16..36 text active 2..3 selected 1..2 heading 2
+  replace 0..6 ""
+  shown "Three   ###   "
+  to_display 0 0 0 0 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14
+  to_buffer 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
+line 3 37..50 text active 3..4 selected 2..3 heading 3
+  replace 0..5 ""
+  replace 11..12 ""
+  shown "Four ##"
+  to_display 0 0 0 0 0 0 1 2 3 4 5 6 6 7
+  to_buffer 5 6 7 8 9 10 11 13
+line 4 51..62 text active 4..5 selected 3..4 heading 4
+  replace 0..6 ""
+  shown "Five\\"
+  to_display 0 0 0 0 0 0 0 1 2 3 4 5
+  to_buffer 6 7 8 9 10 11
+line 5 63..73 text active 5..6 selected 4..5 heading 5
+  replace 0..7 ""
+  shown "Six"
+  to_display 0 0 0 0 0 0 0 0 1 2 3
+  to_buffer 7 8 9 10
+line 6 74..87 source active 6..7 selected 5..6 heading 5
+line 7 88..89 text active 7..8 selected 6..7 heading 6
+  replace 0..1 ""
+  shown ""
+  to_display 0 0
+  to_buffer 1
+line 8 90..93 text active 8..9 selected 7..8 heading 7
+  replace 0..3 ""
+  shown ""
+  to_display 0 0 0 0
+  to_buffer 3
+line 9 94..102 source active 9..10 selected 8..9 heading 7
+line 10 103..108 text active 10..11 selected 9..10 heading 8
+  replace 0..1 ""
+  shown "\ttab"
+  to_display 0 0 1 2 3 4
+  to_buffer 1 2 3 4 5
+line 11 109..122 text active 11..12 selected 10..11 heading 8
+  replace 2..5 ""
+  shown "  Indented"
+  to_display 0 1 2 2 2 2 3 4 5 6 7 8 9 10
+  to_buffer 0 1 2 6 7 8 9 10 11 12 13
+line 12 123..133 source active 12..13 selected 11..12 heading 9
+line 13 134..138 text active 13..14 selected 12..13 heading 10
+  replace 0..2 ""
+  shown "a#"
+  to_display 0 0 0 1 2
+  to_buffer 2 3 4
+line 14 139..151 text active 14..15 selected 13..14 heading 11
+  replace 0..3 ""
+  shown "# escaped"
+  to_display 0 0 0 0 1 2 3 4 5 6 7 8 9
+  to_buffer 3 4 5 6 7 8 9 10 11 12
+line 15 152..159 text active 15..16 selected 14..15 heading 12
+  replace 0..4 ""
+  shown "###"
+  to_display 0 0 0 0 0 1 2 3
+  to_buffer 4 5 6 7
+line 16 160..167 text active 16..17 selected 15..16 heading 13
+  replace 0..2 ""
+  shown "x \t##"
+  to_display 0 0 0 1 2 3 4 5
+  to_buffer 2 3 4 5 6 7
+line 17 168..168 source active 17..18 selected 16..17 heading 13

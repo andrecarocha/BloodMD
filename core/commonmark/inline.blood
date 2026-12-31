@@ -1,0 +1,499 @@
+namespace core.commonmark
+
+/// Unmatched delimiters: `count` nodes from `start` left of a run of `run` characters `ch`.
+@derive(Copy)
+priv struct Delim {
+    start: u64
+    count: u64
+    run: u64
+    ch: u8
+    /// Can both open and close.
+    both: bool
+}
+
+@derive(Copy, Eq)
+priv enum OpenerKind { Link, Image, Disabled }
+
+/// A `[` or `![` that nothing has closed.
+@derive(Copy)
+priv struct Opener {
+    node: u64
+    kind: OpenerKind
+}
+
+@derive(Copy)
+priv struct Tick {
+    node: u64
+    len: u64
+    next: u64
+}
+
+/// Backtick runs already scanned, queued by length, so that failed openers do not rescan them.
+/// Links are one past an index in `runs`.
+priv struct Ticks {
+    runs: Vec<Tick> = []
+    first: Vec<u64> = []
+    last: Vec<u64> = []
+    /// The first run scanned can only open.
+    skipped: bool = false
+}
+
+priv fn push_ticks(mut t: Ticks, len: u64, node: u64) {
+    if !t.skipped {
+        t.skipped = true
+        return
+    }
+    while t.first.len() <= len {
+        t.first.push(0)
+        t.last.push(0)
+    }
+    t.runs.push(Tick { node, len, next: 0 })
+    let ix = t.runs.len()
+    if t.first[len] == 0 { t.first[len] = ix } else { t.runs[t.last[len] - 1].next = ix }
+    t.last[len] = ix
+}
+
+/// Takes the first queued run of `len` after `open`, 0 for none.
+priv fn take_ticks(mut t: Ticks, open: u64, len: u64) -> u64 {
+    if len >= t.first.len() { return 0 }
+    while t.first[len] != 0 {
+        let run = t.runs[t.first[len] - 1]
+        t.first[len] = run.next
+        if run.node > open { return run.node }
+    }
+    0
+}
+
+priv fn clear_ticks(mut t: Ticks) {
+    for run in t.runs { t.first[run.len] = 0 }
+    t.runs.clear()
+    t.skipped = false
+}
+
+/// Resolves the inline markup of the current level from the current node on.
+priv fn resolve_inlines(mut p: Parser, b: [u8]) {
+    resolve_spans(mut p, b[..p.nodes[above(p, 1)].end])
+    resolve_emphasis(mut p, b)
+}
+
+/// The first node from `node` on that ends after `i`.
+priv fn node_past(p: Parser, node: u64, i: u64) -> u64 {
+    let n = node
+    while n != 0 && p.nodes[n].end <= i { n = p.nodes[n].next }
+    n
+}
+
+/// Makes `node` start no earlier than `i`.
+priv fn trim_start(mut p: Parser, node: u64, i: u64) {
+    if node != 0 && p.nodes[node].start < i { p.nodes[node].start = i }
+}
+
+/// Resolves HTML, code spans, links and images. `b` stops at the end of the block.
+priv fn resolve_spans(mut p: Parser, b: [u8]) {
+    let cur = p.cur
+    let prev: u64 = 0
+    while cur != 0 {
+        match p.nodes[cur].kind {
+            .MaybeHtml => {
+                if resolve_html(mut p, b, cur) is .Some(end) {
+                    let next = node_past(p, p.nodes[cur].next, end)
+                    p.nodes[cur].end = end
+                    p.nodes[cur].next = next
+                    trim_start(mut p, next, end)
+                }
+            }
+            .MaybeCode => resolve_code(mut p, b, cur),
+            .MaybeLinkOpen => {
+                p.nodes[cur].kind = .Text
+                p.openers.push(Opener { node: cur, kind: .Link })
+            }
+            .MaybeImage => {
+                p.nodes[cur].kind = .Text
+                p.openers.push(Opener { node: cur, kind: .Image })
+            }
+            .MaybeLinkClose => {
+                p.nodes[cur].kind = .Text
+                cur = resolve_link(mut p, b, cur, prev)
+            }
+            _ => {}
+        }
+        prev = cur
+        cur = p.nodes[cur].next
+    }
+    p.openers.clear()
+    p.disabled = 0
+    clear_ticks(mut p.ticks)
+}
+
+/// Makes the `<` at `node` an autolink, inline HTML or text. Returns the end of the first two.
+priv fn resolve_html(mut p: Parser, b: [u8], node: u64) -> Option<u64> {
+    p.nodes[node].kind = .Text
+    let next = p.nodes[node].next
+    if next == 0 { return .None }
+    let start = p.nodes[next].start
+    if autolink(b, start) is .Some((end, kind)) {
+        p.nodes.push(Node { start: p.nodes[node].start + 1, end: end - 1, kind: .Text })
+        p.nodes[node].child = p.nodes.len() - 1
+        p.nodes[node].kind = .Link
+        p.nodes[node].link = kind
+        return .Some(end)
+    }
+    let out: Vec<u8> = []
+    let .Some(end) = inline_html(mut p, b, start, mut out) else { return .None }
+    p.nodes[node].kind = .InlineHtml
+    p.nodes[node].n = if out.is_empty() { 0 } else { keep_string(mut p, out) }
+    .Some(end)
+}
+
+/// Stores text and returns one past its index.
+priv fn keep_string(mut p: Parser, text: [u8]) -> u64 {
+    p.strings.push(std.text.from_utf8_lossy(text))
+    p.strings.len()
+}
+
+/// Makes the backticks at `node` a code span or text.
+priv fn resolve_code(mut p: Parser, b: [u8], node: u64) {
+    let escaped = p.nodes[node].open
+    let len = if escaped { p.nodes[node].n - 1 } else { p.nodes[node].n }
+    p.nodes[node].kind = .Text
+    if len == 0 { return }
+    if p.ticks.runs.len() > 0 {
+        let end = take_ticks(mut p.ticks, node, len)
+        if end != 0 { make_code(mut p, b, node, end, escaped) }
+        return
+    }
+    let scan = p.nodes[node].next
+    while scan != 0 {
+        if p.nodes[scan].kind is .MaybeCode {
+            if p.nodes[scan].n == len {
+                make_code(mut p, b, node, scan, escaped)
+                clear_ticks(mut p.ticks)
+                return
+            }
+            push_ticks(mut p.ticks, p.nodes[scan].n, scan)
+        }
+        scan = p.nodes[scan].next
+    }
+}
+
+priv fn make_code(mut p: Parser, b: [u8], open: u64, end: u64, escaped: bool) {
+    let text = joined_code(p, b, p.nodes[open].end, p.nodes[end].start)
+    let n = if text is .Some(t) { keep_string(mut p, t) } else { 0 }
+    if escaped {
+        p.nodes[open].end = p.nodes[open].start + 1
+        p.nodes[open].next = end
+        p.nodes[end].kind = .Code
+        p.nodes[end].n = n
+        p.nodes[end].start = p.nodes[open].start + 1
+    } else {
+        p.nodes[open].kind = .Code
+        p.nodes[open].n = n
+        p.nodes[open].end = p.nodes[end].end
+        p.nodes[open].next = p.nodes[end].next
+    }
+}
+
+/// The text of a code span over `b[from..to]` when it is not in the source as it is.
+priv fn joined_code(p: Parser, b: [u8], from: u64, to: u64) -> Option<Vec<u8>> {
+    let cell = in_table(p)
+    let out: Vec<u8> = []
+    let mark = from
+    let i = from
+    while i < to {
+        if is_eol(b[i]) {
+            out.push_bytes(b[mark..i])
+            out.push(' ')
+            i = after_prefix(p, b[..to], i + 1)
+            mark = i
+        } else if cell && b[i] == '\\' && i + 1 < to && b[i + 1] == '|' {
+            out.push_bytes(b[mark..i])
+            out.push('|')
+            i += 2
+            mark = i
+        } else {
+            i += 1
+        }
+    }
+    if out.is_empty() { return .None }
+    out.push_bytes(b[mark..to])
+    let trimmed = trim_code(out)
+    if trimmed.len < out.len() {
+        let copy: Vec<u8> = []
+        copy.push_bytes(trimmed)
+        return .Some(copy)
+    }
+    .Some(out)
+}
+
+/// Drops one space from each end when both have one and there is other text.
+priv fn trim_code(text: [u8]) -> [u8] {
+    let n = text.len
+    if n < 2 || text[0] != ' ' || text[n - 1] != ' ' || skip_char(text, 0, ' ') == n { return text }
+    text[1..n - 1]
+}
+
+/// Handles the `]` at `close`, with `prev` the node before it. Returns the node to go on from.
+priv fn resolve_link(mut p: Parser, b: [u8], close: u64, prev: u64) -> u64 {
+    if p.openers.is_empty() { return close }
+    let top = p.openers.len() - 1
+    let opener = p.openers[top]
+    p.openers.truncate(top)
+    if p.disabled > top { p.disabled = top }
+    let image = opener.kind is .Image
+    if opener.kind is .Disabled || (!image && p.nodes[above(p, 1)].kind is .Link) { return close }
+    let open = opener.node
+    let next = p.nodes[close].next
+
+    if inline_target(p, b, p.nodes[close].end, next) is .Some(end) {
+        let after = node_past(p, next, end)
+        if prev != 0 { p.nodes[prev].next = 0 }
+        p.nodes[open].kind = if image { Kind.Image } else { Kind.Link }
+        p.nodes[open].link = .Inline
+        p.nodes[open].child = p.nodes[open].next
+        p.nodes[open].next = after
+        p.nodes[open].end = end
+        trim_start(mut p, after, end)
+        if !image { disable_links(mut p) }
+        return open
+    }
+
+    let text: Vec<u8> = []
+    let link = LinkKind.Shortcut
+    let after = next
+    let named: Option<Reference> = .None
+    if next != 0 {
+        let start = p.nodes[next].start
+        if starts_with(b, start, "[]") {
+            link = .Collapsed
+            after = p.nodes[p.nodes[next].next].next
+        } else if reference(p, b, start, mut text) is .Some(found) && !found.footnote {
+            let last = node_past(p, next, found.label.end - 1)
+            if last == 0 { return close }
+            // It is tried here, so it is no reference of its own later.
+            p.nodes[last].kind = .MaybeLinkClose
+            p.nodes[last].open = false
+            link = .Reference
+            after = p.nodes[last].next
+            named = .Some(found)
+        }
+    }
+    if !(link is .Reference) {
+        if !p.nodes[close].open { return close }
+        let end = p.nodes[close].end
+        named = reference(p, b[..end], p.nodes[open].end - 1, mut text)
+        if named is .Some(found) && found.label.end != end { named = .None }
+    }
+    let .Some(found) = named else { return close }
+    let name: [u8] = text[found.label.from..found.label.to]
+
+    if found.footnote {
+        if lookup(p.keys, p.notes, name) is .None { return close }
+        let node = open
+        if image {
+            // The `!` is no part of the reference.
+            p.nodes[open].next = close
+            p.nodes[open].child = 0
+            p.nodes[open].end = p.nodes[open].start + 1
+            p.nodes[close].start = p.nodes[open].start + 1
+            node = close
+        }
+        p.nodes[node].next = next
+        p.nodes[node].child = 0
+        p.nodes[node].kind = .FootnoteReference
+        p.nodes[node].end = found.label.end
+        p.openers.clear()
+        p.disabled = 0
+        return node
+    }
+
+    if p.fuel == 0 { return close }
+    let .Some(cost) = lookup(p.keys, p.links, name) else { return close }
+    p.fuel = if p.fuel > cost { p.fuel - cost } else { 0 }
+    p.nodes[open].kind = if image { Kind.Image } else { Kind.Link }
+    p.nodes[open].link = link
+    let first = p.nodes[open].next
+    p.nodes[open].next = after
+    if first != close {
+        p.nodes[open].child = first
+        if prev != 0 { p.nodes[prev].next = 0 }
+    }
+    p.nodes[open].end = found.label.end
+    if !image { disable_links(mut p) }
+    open
+}
+
+/// Links do not nest, so no `[` before the one just closed can open one.
+priv fn disable_links(mut p: Parser) {
+    for i in p.disabled..p.openers.len() {
+        if p.openers[i].kind is .Link { p.openers[i].kind = .Disabled }
+    }
+    p.disabled = p.openers.len()
+}
+
+@derive(Copy)
+priv struct Reference {
+    label: Label
+    footnote: bool
+}
+
+/// The bracketed label at `i`.
+priv fn reference(p: Parser, b: [u8], i: u64, mut text: Vec<u8>) -> Option<Reference> {
+    if i + 2 > b.len || b[i] != '[' { return .None }
+    if b[i + 1] == '^' && i + 2 < b.len && b[i + 2] != ']' {
+        if label(p, b, i + 2, .Stop, mut text) is .Some(label) { return .Some(Reference { label, footnote: true }) }
+    }
+    match label(p, b, i + 1, .Join, mut text) {
+        .Some(label) => .Some(Reference { label, footnote: false }),
+        .None => .None,
+    }
+}
+
+/// The end of the `(destination "title")` at `i`. `node` is the node there.
+priv fn inline_target(p: Parser, b: [u8], from: u64, node: u64) -> Option<u64> {
+    if !at(b, from, '(') { return .None }
+    let .Some(dest) = link_dest(b, target_space(p, b, from + 1)) else { return .None }
+    let i = target_space(p, b, dest)
+    if link_title(p, b, i, node) is .Some(end) { i = target_space(p, b, end) }
+    if at(b, i, ')') { .Some(i + 1) } else { .None }
+}
+
+/// Skips whitespace with at most one line ending.
+priv fn target_space(p: Parser, b: [u8], from: u64) -> u64 {
+    let i = skip_blank(b, from)
+    if i < b.len && is_eol(b[i]) { i = after_prefix(p, b, eol(b, i) ?? i) }
+    skip_blank(b, i)
+}
+
+priv fn link_title(p: Parser, b: [u8], from: u64, node: u64) -> Option<u64> {
+    if from >= b.len { return .None }
+    let open = b[from]
+    if open != '\'' && open != '"' && open != '(' { return .None }
+    let end = if open == '(' { ')' } else { open }
+    let cell = in_table(p)
+    let near = node
+    let i = from + 1
+    while i < b.len {
+        let c = b[i]
+        if c == end { return .Some(i + 1) }
+        if c == open { return .None }
+        if is_eol(c) {
+            near = node_past(p, near, i + 1)
+            if near != 0 && p.nodes[near].start > i {
+                i = p.nodes[near].start
+                continue
+            }
+        }
+        if c == '&' {
+            if entity(b, i) is .Some(after) {
+                i = after
+                continue
+            }
+        }
+        if cell && starts_with(b, i, "\\\\|") { i += 2 }
+        if c == '\\' && i + 1 < b.len && is_ascii_punct(b[i + 1]) { i += 1 }
+        i += 1
+    }
+    .None
+}
+
+/// Pairs emphasis delimiters, and leaves a hard break's backslash as text when nothing follows.
+priv fn resolve_emphasis(mut p: Parser, b: [u8]) {
+    let prev: u64 = 0
+    let cur = p.cur
+    while cur != 0 {
+        let node = p.nodes[cur]
+        if node.kind is .HardBreak && node.open && node.next == 0 { p.nodes[cur].kind = .Backslash }
+        if !(node.kind is .MaybeEmphasis) {
+            prev = cur
+            cur = node.next
+            continue
+        }
+        let count = node.n
+        let ch = b[node.start]
+        let both = node.open && node.close
+        let from = cur
+        while node.close && count > 0 {
+            let .Some(el) = find_delim(mut p, ch, node.n, both) else { break }
+            if prev != 0 { p.nodes[prev].next = 0 }
+            let pairs = if count < el.count { count } else { el.count }
+            let base = el.start + el.count - pairs
+            // Work from the inside out.
+            let end = from - 1
+            let start = el.start + el.count
+            while start > base {
+                let two = start > base + 1
+                let width: u64 = if two { 2 } else { 1 }
+                let root = start - width
+                end += width
+                p.nodes[root].kind = if ch == '~' { Kind.Strikethrough } else if two { Kind.Strong } else { Kind.Emphasis }
+                p.nodes[root].end = p.nodes[end].end
+                p.nodes[root].child = start
+                p.nodes[root].next = 0
+                start = root
+            }
+            prev = base
+            cur = p.nodes[from + pairs - 1].next
+            p.nodes[base].next = cur
+            if el.count > pairs { push_delim(mut p, Delim { count: el.count - pairs, ..el }) }
+            count -= pairs
+            from = cur
+        }
+        if count > 0 {
+            if node.open {
+                push_delim(mut p, Delim { start: from, count, run: node.n, ch, both })
+            } else {
+                make_text(mut p, from, count)
+            }
+            prev = from + count - 1
+            cur = p.nodes[prev].next
+        }
+    }
+    for i in 0..p.delims.len() {
+        let el = p.delims[i]
+        make_text(mut p, el.start, el.count)
+    }
+    p.delims.clear()
+    p.bounds = [0; 9]
+}
+
+priv fn make_text(mut p: Parser, start: u64, count: u64) {
+    for i in start..start + count { p.nodes[i].kind = .Text }
+}
+
+/// Indexes in `bounds`. The bases take the run's length modulo 3.
+priv const UNDERSCORE_ONE_WAY: u64 = 0
+priv const ASTERISK_ONE_WAY: u64 = 1
+priv const ASTERISK: u64 = 2
+priv const TILDE: u64 = 5
+priv const UNDERSCORE: u64 = 6
+
+priv fn push_delim(mut p: Parser, el: Delim) {
+    if el.ch == '~' && p.bounds[TILDE] > p.delims.len() { p.bounds[TILDE] = p.delims.len() }
+    p.delims.push(el)
+}
+
+/// Takes the nearest opener that a closing run of `run` characters `ch` matches, making text of
+/// the delimiters after it.
+priv fn find_delim(mut p: Parser, ch: u8, run: u64, both: bool) -> Option<Delim> {
+    let any = if ch == '~' { TILDE } else if ch == '_' { UNDERSCORE + run % 3 } else { ASTERISK + run % 3 }
+    let one_way = if ch == '~' { TILDE } else if ch == '_' { UNDERSCORE_ONE_WAY } else { ASTERISK_ONE_WAY }
+    let low = p.bounds[any]
+    if !both && p.bounds[one_way] < low { low = p.bounds[one_way] }
+    let i = p.delims.len()
+    while i > low {
+        i -= 1
+        let el = p.delims[i]
+        if el.ch != ch || (ch == '~' && el.run != run) { continue }
+        if !((!both && !el.both) || (run + el.run) % 3 != 0 || run % 3 == 0) { continue }
+        for k in i + 1..p.delims.len() {
+            let dead = p.delims[k]
+            make_text(mut p, dead.start, dead.count)
+        }
+        p.delims.truncate(i)
+        for k in 0..9 { if p.bounds[k] > i { p.bounds[k] = i } }
+        return .Some(el)
+    }
+    p.bounds[any] = p.delims.len()
+    if !both { p.bounds[one_way] = p.delims.len() }
+    .None
+}

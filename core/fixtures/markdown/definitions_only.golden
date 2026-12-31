@@ -1,0 +1,26 @@
+words 6 minutes 1
+span 0..7 syntax
+span 7..8 plain
+span 8..15 syntax
+span 15..18 plain
+span 18..25 syntax
+span 25..26 plain
+block 0..25
+line 0 0..7 text active 0..5
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 1 8..15 text active 0..5 selected 0..5
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 2 16..16 source active 0..5 selected 0..5
+line 3 17..17 source active 0..5 selected 0..5
+line 4 18..25 text active 0..5 selected 0..5
+  replace 0..7 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0 0
+  to_buffer 7
+line 5 26..26 source active 5..6 selected 0..5

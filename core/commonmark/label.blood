@@ -1,0 +1,186 @@
+namespace core.commonmark
+
+/// What a line ending inside a label does.
+@derive(Copy)
+priv enum Breaks {
+    /// It ends the scan without a label.
+    Stop
+    /// The next line continues it after its container prefixes.
+    Join
+    /// As `Join`, unless another block starts there.
+    JoinParagraph
+}
+
+/// A label's text in the buffer it was collected in, and the offset after its `]`.
+@derive(Copy)
+priv struct Label {
+    end: u64
+    from: u64
+    to: u64
+}
+
+priv const MAX_LABEL: u64 = 1000
+
+/// Scans a label after its `[` and collects it in `out` with runs of whitespace as one space.
+priv fn label(p: Parser, b: [u8], from: u64, breaks: Breaks, mut out: Vec<u8>) -> Option<Label> {
+    let cell = in_table(p)
+    let i = from
+    let mark = from
+    let blank = true
+    let size: u64 = 0
+    out.clear()
+    loop {
+        if size >= MAX_LABEL || i >= b.len { return .None }
+        let c = b[i]
+        if c == '[' { return .None }
+        if c == ']' { break }
+        if cell && c == '|' && i > from && b[i - 1] == '\\' {
+            // The first backslash of `\\|` escapes the second.
+            out.push_bytes(b[mark..i - 1])
+            out.push('|')
+            i += 1
+            blank = false
+            mark = i
+        } else if cell && c == '\\' && at(b, i + 1, '|') {
+            out.push_bytes(b[mark..i])
+            out.push('|')
+            i += 2
+            size += 1
+            blank = false
+            mark = i
+        } else if c == '\\' && i + 1 >= b.len {
+            return .None
+        } else if c == '\\' && is_ascii_punct(b[i + 1]) {
+            i += 2
+            size += 2
+            blank = false
+        } else if is_space(c) {
+            let first = i
+            let breaks_seen: u64 = 0
+            let plain = true
+            while i < b.len && is_space(b[i]) {
+                if is_eol(b[i]) {
+                    breaks_seen += 1
+                    if breaks_seen > 1 { return .None }
+                    let line = eol(b, i) ?? i
+                    match after_break(p, b, line, breaks) {
+                        .Some(next) => { i = next }
+                        .None => { return .None }
+                    }
+                    plain = false
+                } else {
+                    if b[i] != ' ' { plain = false }
+                    i += 1
+                }
+            }
+            if plain && i - first == 1 {
+                size += 1
+            } else {
+                out.push_bytes(b[mark..first])
+                out.push(' ')
+                mark = i
+                size += i - first
+            }
+        } else {
+            blank = false
+            i += 1
+            if c >= 128 { size += 1 }
+        }
+    }
+    if blank { return .None }
+    out.push_bytes(b[mark..i])
+    let start: u64 = 0
+    let to = out.len()
+    while start < to && is_label_edge(out[start]) { start += 1 }
+    while to > start && is_label_edge(out[to - 1]) { to -= 1 }
+    .Some(Label { end: i + 1, from: start, to })
+}
+
+priv fn is_label_edge(c: u8) -> bool { c == ' ' || c == '\t' || is_eol(c) }
+
+/// Where a label continues on the line at `i`.
+priv fn after_break(p: Parser, b: [u8], i: u64, breaks: Breaks) -> Option<u64> {
+    if breaks is .Stop { return .None }
+    let c = cursor(i)
+    let all = containers(p, b, mut c) == p.spine.len()
+    if breaks is .Join { return .Some(c.ix) }
+    if take_space(mut c, b, 4) { return .Some(c.ix) }
+    if interrupts(p, b, c.ix, all) || (all && setext(b, c.ix) is .Some(_)) { return .None }
+    .Some(c.ix)
+}
+
+/// Appends `label` folded so that labels which match without regard to case are equal.
+priv fn push_folded(mut keys: Vec<u8>, label: [u8]) {
+    let i: u64 = 0
+    while i < label.len {
+        let c = label[i]
+        if c < 128 {
+            keys.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+            i += 1
+            continue
+        }
+        let ch = char_at(label, i)
+        match fold_row(ch) {
+            .Some(row) => {
+                for k in row + 1..row + 4 {
+                    if FOLDS[k] != 0 { push_char(mut keys, FOLDS[k]) }
+                }
+            }
+            .None => push_char(mut keys, ch),
+        }
+        i += char_len(c)
+    }
+}
+
+priv fn push_char(mut out: Vec<u8>, c: u32) {
+    let bytes: [u8; 4] = [0; 4]
+    let n = std.bytes.encode_utf8_at(mut bytes, 0, c) ?? 0
+    out.push_bytes(bytes[0..n])
+}
+
+/// The index of `c` in `FOLDS`.
+priv fn fold_row(c: u32) -> Option<u64> {
+    let lo: u64 = 0
+    let hi: u64 = FOLDS.len() / 4
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if FOLDS[mid * 4] < c { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < FOLDS.len() / 4 && FOLDS[lo * 4] == c { .Some(lo * 4) } else { .None }
+}
+
+priv fn define(mut keys: Vec<u8>, mut into: Vec<Definition>, label: [u8], cost: u64) {
+    let from = keys.len()
+    push_folded(mut keys, label)
+    into.push(Definition { from, to: keys.len(), cost })
+}
+
+/// Sorts definitions for `lookup`. The first of several with one label stays first.
+priv fn sort_definitions(keys: [u8], mut defs: Vec<Definition>) {
+    defs.sort_by { a, b => compare(keys[a.from..a.to], keys[b.from..b.to]) }
+}
+
+priv fn compare(a: [u8], b: [u8]) -> Ordering {
+    let i: u64 = 0
+    while i < a.len && i < b.len {
+        if a[i] != b[i] { return a[i].cmp(b[i]) }
+        i += 1
+    }
+    a.len.cmp(b.len)
+}
+
+/// The cost of the definition of `label`.
+priv fn lookup(keys: [u8], defs: Vec<Definition>, label: [u8]) -> Option<u64> {
+    if defs.is_empty() { return .None }
+    let key: Vec<u8> = []
+    push_folded(mut key, label)
+    let lo: u64 = 0
+    let hi = defs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let d = defs[mid]
+        if compare(keys[d.from..d.to], key) is .Less { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == defs.len() || !std.bytes.eq(keys[defs[lo].from..defs[lo].to], key) { return .None }
+    .Some(defs[lo].cost)
+}

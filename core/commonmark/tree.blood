@@ -1,0 +1,218 @@
+namespace core.commonmark
+
+/// What a node of the document tree is. The `Maybe` kinds are inline markup the first pass saw;
+/// the second pass turns each into a real element or text.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// The unused node 0.
+    Root
+    /// One delimiter character. `n` counts it and the rest of its run.
+    MaybeEmphasis
+    /// A run of `n` backticks. `open` marks the first one as escaped.
+    MaybeCode
+    MaybeHtml
+    MaybeLinkOpen
+    /// `open` says the text before it can still be a reference.
+    MaybeLinkClose
+    MaybeImage
+
+    Emphasis
+    Strong
+    Strikethrough
+    /// `n` is one past the index in `strings`, 0 when the source holds the text as it is.
+    Code
+    Link
+    Image
+    FootnoteReference
+    TaskMarker
+    /// `n` as for `Code`.
+    InlineHtml
+    Entity
+    /// `n` columns of indentation left of a partly consumed tab. The range is empty.
+    Spaces
+    Html
+    Text
+    SoftBreak
+    /// `open` marks one written as a backslash.
+    HardBreak
+    /// The backslash of a hard break with nothing after it, which stays text.
+    Backslash
+
+    Paragraph
+    /// A paragraph of a tight list, which reports nothing itself.
+    TightParagraph
+    Rule
+    /// `n` is the level.
+    Heading
+    FencedCode
+    IndentedCode
+    HtmlBlock
+    BlockQuote
+    /// `open` marks a tight one and `ch` is its delimiter.
+    List
+    /// `n` is the indent of its content.
+    ListItem
+    FootnoteDefinition
+    /// `n` is the index in `tables`.
+    Table
+    TableHead
+    TableRow
+    TableCell
+}
+
+@derive(Copy, Eq, Show)
+pub enum LinkKind {
+    Inline
+    Reference
+    Collapsed
+    Shortcut
+    Autolink
+    Email
+}
+
+/// Node links are indexes, 0 for none.
+@derive(Copy)
+pub struct Node {
+    pub child: u64 = 0
+    pub next: u64 = 0
+    pub start: u64
+    pub end: u64
+    pub n: u64 = 0
+    pub kind: Kind
+    pub link: LinkKind = LinkKind.Inline
+    pub open: bool = false
+    pub close: bool = false
+    pub ch: u8 = 0
+}
+
+/// A link or footnote definition: its folded label in `keys` and how much text it expands to.
+@derive(Copy)
+priv struct Definition {
+    from: u64
+    to: u64
+    cost: u64
+}
+
+pub struct Parser {
+    pub nodes: Vec<Node>
+    /// Columns of every table, and where each table's columns start and end.
+    pub aligns: Vec<core.Align> = []
+    pub tables: Vec<(u64, u64)> = []
+    pub strings: Vec<str> = []
+    /// Folded labels of all definitions.
+    keys: Vec<u8> = []
+    links: Vec<Definition> = []
+    notes: Vec<Definition> = []
+
+    /// Path to the current level, and the last node on it.
+    spine: Vec<u64> = []
+    cur: u64 = 0
+    /// Where block quotes sit in `spine`.
+    quotes: Vec<u64> = []
+
+    /// Where the content of a list item that starts blank begins.
+    begin_item: Option<u64> = Option.None
+    last_blank: bool = false
+
+    /// Text that reference links may still expand to, which bounds repeated long definitions.
+    fuel: u64
+    delims: Vec<Delim> = []
+    /// Per delimiter class, the stack index below which nothing matches.
+    bounds: [u64; 9] = [0; 9]
+    openers: Vec<Opener> = []
+    /// Openers below this are already disabled.
+    disabled: u64 = 0
+    ticks: Ticks
+    guard: HtmlGuard
+}
+
+priv fn add(mut p: Parser, node: Node) -> u64 {
+    let ix = p.nodes.len()
+    p.nodes.push(node)
+    if p.cur != 0 {
+        p.nodes[p.cur].next = ix
+    } else if p.spine.len() > 0 {
+        let up = p.spine[p.spine.len() - 1]
+        p.nodes[up].child = ix
+    }
+    p.cur = ix
+    ix
+}
+
+priv fn add_text(mut p: Parser, start: u64, end: u64) {
+    if end <= start { return }
+    if p.cur != 0 && p.nodes[p.cur].kind is .Text && p.nodes[p.cur].end == start {
+        p.nodes[p.cur].end = end
+        return
+    }
+    let _ = add(mut p, Node { start, end, kind: .Text })
+}
+
+/// Makes the current node's children the current level.
+priv fn descend(mut p: Parser) {
+    if p.nodes[p.cur].kind is .BlockQuote { p.quotes.push(p.spine.len()) }
+    p.spine.push(p.cur)
+    p.cur = p.nodes[p.cur].child
+}
+
+/// Goes back up a level and returns the node there.
+priv fn ascend(mut p: Parser) -> u64 {
+    let last = p.spine.len() - 1
+    p.cur = p.spine[last]
+    p.spine.truncate(last)
+    if p.nodes[p.cur].kind is .BlockQuote { p.quotes.truncate(p.quotes.len() - 1) }
+    p.cur
+}
+
+/// The node `up` levels above the current one, 0 past the top.
+priv fn above(p: Parser, up: u64) -> u64 {
+    if p.spine.len() < up { 0 } else { p.spine[p.spine.len() - up] }
+}
+
+priv fn in_table(p: Parser) -> bool {
+    let i = p.spine.len()
+    while i > 0 {
+        i -= 1
+        let kind = p.nodes[p.spine[i]].kind
+        if kind is .Table { return true }
+        let inside = kind is .TableHead | .TableRow | .TableCell | .Emphasis | .Strong | .Strikethrough | .Link | .Image
+        if !inside { return false }
+    }
+    false
+}
+
+/// Consumes the prefixes of the open containers and returns how many of them continue.
+priv fn containers(p: Parser, b: [u8], mut c: Cursor) -> u64 {
+    let quotes: u64 = 0
+    for i in 0..p.spine.len() {
+        if c.spaces == 0 && at_eol(c, b) {
+            // Only a quote ends at the end of a line.
+            return if quotes < p.quotes.len() { p.quotes[quotes] } else { p.spine.len() }
+        }
+        let node = p.nodes[p.spine[i]]
+        let next = c
+        match node.kind {
+            .BlockQuote => {
+                let _ = take_space(mut next, b, 3)
+                if !take_quote_marker(mut next, b) { return i }
+                quotes += 1
+            }
+            .ListItem => {
+                if !take_space(mut next, b, node.n) && !at_eol(next, b) { return i }
+            }
+            .FootnoteDefinition => {
+                if !take_space(mut next, b, 4) && !at_eol(next, b) { return i }
+            }
+            _ => {}
+        }
+        c = next
+    }
+    p.spine.len()
+}
+
+/// The offset after the container prefixes of the line starting at `i`.
+priv fn after_prefix(p: Parser, b: [u8], i: u64) -> u64 {
+    let c = cursor(i)
+    let _ = containers(p, b, mut c)
+    c.ix
+}
