@@ -259,6 +259,20 @@ test "save leaves temp files with taken names alone" {
     }
 }
 
+test "a hard linked file that can't be written leaves no copy behind" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = t.join("a.md")?
+        put(a, "shared")?
+        hard_link(a, t.join("b.md")?)?
+        chmod("444", a)?
+        let d = open_append(a, " edited")?
+        assert d.try_save() == "Permission denied"
+        assert get(a)? == "shared" && names(t.path())? == ["a.md", "b.md"] && d.dirty()
+    }
+}
+
 test "a failed in place save keeps the new text in a file named in the error" {
     provide { std.sys.Host, Sys, Volume.Live } {
         let t = std.r#test.TempDir.new()?
@@ -458,6 +472,12 @@ test "opening a path with no file makes an empty one that saves without asking" 
         let made = open_or_create(path)?
         assert made.text == "" && get(path)? == ""
         let stamp = made.stamp
+        put(path, "theirs")?
+        let refused = false
+        save(path, "text", mut stamp) catch { ChangedOnDisk => refused = true, _ => ? }
+        assert refused && get(path)? == "theirs"
+        put(path, "")?
+        stamp = open_or_create(path)?.stamp
         save(path, "text", mut stamp)?
         assert get(path)? == "text" && open_or_create(path)?.text == "text"
         assert (try open_or_create(t.join("no folder/new.md")?)) is .Err(_)

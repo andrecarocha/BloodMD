@@ -842,7 +842,9 @@ test "a lock that can't be probed reads as a running BloodMD" {
         defer std.r#test.TempDir.close_quiet(move t)
         let dir = "${t.path()}/recovery"
         let name = crash(dir, Doc.edited("draft"))?
-        assert (provide { Fs.NoLocks } { relaunch(dir)? }).recovered.is_empty()
+        let r = provide { Fs.NoLocks } { relaunch(dir)? }
+        // Skipped would mean it was taken for a crashed one.
+        assert r.recovered.is_empty() && r.skipped == 0
         assert exists("$dir/$name")
         assert shown(relaunch(dir)?) == ["untitled: draft"]
     }

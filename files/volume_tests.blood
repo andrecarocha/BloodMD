@@ -1,6 +1,7 @@
 namespace files
 
-// These mount disk images, so they are slow. `hdiutil` must work for them to pass.
+// These mount disk images, and `hdiutil` can take 15 s a call on a busy Mac. It must work for them to
+// pass.
 
 const EXFAT: [str; 4] = ["-size", "16m", "-fs", "ExFAT"]
 /// FAT32 needs a volume larger than 32 MB.
@@ -26,7 +27,7 @@ fn unmount(at: str) needs { std.sys.Process } {
 }
 
 @tag("volumes")
-@timeout(ms: 60000)
+@timeout(ms: 180000)
 test "save keeps the hidden flag on exfat" {
     provide { std.sys.Host, Sys, Volume.Live } {
         let t = std.r#test.TempDir.new()?
@@ -44,7 +45,7 @@ test "save keeps the hidden flag on exfat" {
 }
 
 @tag("volumes")
-@timeout(ms: 60000)
+@timeout(ms: 180000)
 test "save as onto a file on another volume with the same inode number replaces it" {
     provide { std.sys.Host, Sys, Volume.Live } {
         let t = std.r#test.TempDir.new()?
@@ -98,13 +99,13 @@ fn save_empty_and_again(format: [str; 4]) needs { std.sys.Fs, std.sys.Env, std.s
 }
 
 @tag("volumes")
-@timeout(ms: 60000)
+@timeout(ms: 180000)
 test "saving again after saving an empty file on exfat succeeds" {
     provide { std.sys.Host, Sys, Volume.Live } { save_empty_and_again(EXFAT)? }
 }
 
 @tag("volumes")
-@timeout(ms: 60000)
+@timeout(ms: 180000)
 test "saving again after saving an empty file on fat32 succeeds" {
     provide { std.sys.Host, Sys, Volume.Live } { save_empty_and_again(FAT32)? }
 }
