@@ -498,9 +498,8 @@ pub fn Buffer.prev_grapheme(b: Buffer, at: u64) -> u64 {
 /// The next grapheme boundary, stepping over a line break as one.
 pub fn Buffer.next_grapheme(b: Buffer, at: u64) -> u64 {
     let off = b.clip(at)
-    let line = b.line_for_offset(off)
-    let end = b.line_range(line).end
-    if off >= end { return if line + 1 >= b.line_count() { b.len() } else { line_start(b, line + 1) } }
+    let end = b.len()
+    if off >= end { return end }
     let span = NEARBY
     loop {
         let text = b.slice(Range.new(off, if end - off > span { off + span } else { end }))

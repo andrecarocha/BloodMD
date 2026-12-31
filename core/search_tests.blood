@@ -128,6 +128,8 @@ test "a match next to a character that joins it is not one" {
     // An Arabic number sign joins what follows it.
     assert Matches.find(Buffer.from_text("\u{600}x x"), "x").len() == 1
     assert Matches.find(Buffer.from_text("\u{600}é é"), "é").len() == 1
+    assert Matches.find(Buffer.from_text("\u{d4e}x x"), "x").len() == 1
+    assert Matches.find(Buffer.from_text("👩\u{200d}© ©"), "©").len() == 1
     assert Matches.find(Buffer.from_text("éx\u{301} éx"), "x").len() == 1
     assert Matches.find(Buffer.from_text("İ i"), "i").len() == 2
     assert Matches.find(Buffer.from_text("\u{212a}é\u{212a}"), "k").len() == 2
