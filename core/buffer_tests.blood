@@ -1,0 +1,234 @@
+namespace core
+
+/// Every invariant the chunks and the tree over them must keep.
+priv fn assert_well_formed(b: Buffer) {
+    let total = Extent {}
+    for i in 0..b.chunks.len() {
+        let c: view str = b.chunks[i].text
+        assert c.len() > 0 && c.len() <= CHUNK_MAX
+        assert b.chunks[i].size == extent_of(c)
+        assert i == 0 || !(c.byte(0) == '\n' && b.chunks[i - 1].text.ends_with("\r"))
+        total = extent_add(total, b.chunks[i].size)
+    }
+    assert b.total == total
+    let whole = b.text()
+    assert b.total == extent_of(whole)
+}
+
+test "lines and ranges" {
+    let b = Buffer.from_text("# Title\r\n\nbody")
+    assert b.line_count() == 3
+    assert b.line(0) == "# Title"
+    assert b.line(1) == ""
+    assert b.line(2) == "body"
+    assert b.line_for_offset(b.len()) == 2
+}
+
+test "an empty document has one empty line and a trailing newline starts another" {
+    let none = Buffer.new()
+    assert none.line_count() == 1 && none.line_range(0) == Range.new(0, 0)
+    assert none.line_for_offset(9) == 0 && none.text() == ""
+    let b = Buffer.from_text("a\n")
+    assert b.line_count() == 2 && b.line_range(1) == Range.new(2, 2)
+    assert b.line_range(99) == Range.new(2, 2)
+}
+
+test "every Unicode line break starts a line, and only newlines leave the range" {
+    let b = Buffer.from_text("a\rb\u{b}c\u{c}d\u{85}e\u{2028}f\u{2029}g\r\nh")
+    assert b.line_count() == 8
+    assert b.line(0) == "a\r"
+    assert b.line(3) == "d\u{85}"
+    assert b.line(6) == "g"
+    assert b.line(7) == "h"
+}
+
+test "an offset inside a CRLF is still on the line it ends" {
+    let b = Buffer.from_text("a\r\nb")
+    assert b.line_for_offset(2) == 0
+    assert b.line_for_offset(3) == 1
+}
+
+test "replace returns what it removed" {
+    let b = Buffer.from_text("hello world")
+    assert b.replace(Range.new(0, 5), "goodbye") == "hello"
+    assert b.text() == "goodbye world"
+}
+
+test "replace clips a range past the end or inside a scalar" {
+    let b = Buffer.from_text("é")
+    assert b.replace(Range.new(1, 99), "x") == "é"
+    assert b.text() == "x"
+    assert b.replace(Range.new(9, 3), "y") == ""
+    assert b.text() == "xy"
+}
+
+test "graphemes do not split clusters" {
+    let b = Buffer.from_text("a👍🏽b")
+    let after = b.next_grapheme(1)
+    assert b.slice(Range.new(after, b.len())) == "b"
+    assert b.prev_grapheme(after) == 1
+}
+
+test "grapheme moves step over a line break as one" {
+    let b = Buffer.from_text("ab\r\ncd")
+    assert b.next_grapheme(2) == 4
+    assert b.prev_grapheme(4) == 2
+    assert b.prev_grapheme(0) == 0 && b.next_grapheme(6) == 6
+}
+
+test "grapheme boundaries agree with the whole text across chunks" {
+    let text = std.text.repeat("cafe\u{301} 👍🏽 🇺🇸🇸🇪 👨\u{200d}👩\u{200d}👧 a\r\nb ", 300)
+    let b = Buffer.from_text(text)
+    assert b.chunk_count() > 3
+    let next: u64 = 0
+    let wrong: u64 = 0
+    for at in 0..text.len() + 2 {
+        if b.is_grapheme_boundary(at) != (at == next) { wrong += 1 }
+        if at == next && at < text.len() { next = std.text.next_grapheme(text, at) }
+    }
+    assert wrong == 0
+}
+
+test "clusters longer than the first look are found whole" {
+    let marks = std.text.repeat("\u{301}", 500)
+    let b = Buffer.from_text("xe${marks}y")
+    assert b.next_grapheme(1) == 1002
+    assert b.prev_grapheme(1002) == 1
+    let flags = Buffer.from_text(std.text.repeat("🇸🇪", 200))
+    assert flags.prev_grapheme(1600) == 1592
+    assert !flags.is_grapheme_boundary(1596) && flags.is_grapheme_boundary(1592)
+}
+
+test "clip snaps to a scalar boundary" {
+    let b = Buffer.from_text("é")
+    assert b.clip(1) == 0
+    assert b.clip(99) == 2
+}
+
+test "utf-16 round trip" {
+    let b = Buffer.from_text("a😀b")
+    assert b.len_utf16() == 4
+    assert b.offset_to_utf16(5) == 3
+    assert b.offset_from_utf16(3) == 5
+    assert b.offset_from_utf16(2) == 1
+    assert b.offset_from_utf16(99) == 6
+}
+
+test "word motion" {
+    let b = Buffer.from_text("foo bar-baz")
+    assert b.next_word(0) == 3
+    assert b.next_word(3) == 7
+    assert b.prev_word(11) == 8
+    assert b.word_range_at(5) == Range.new(4, 7)
+}
+
+test "word motion skips blanks far longer than the first look and stays on the line" {
+    let blank = std.text.repeat(" ", 5000)
+    let b = Buffer.from_text("ab${blank}cd${blank}\nx")
+    assert b.next_word(2) == 5004
+    assert b.prev_word(5002) == 0
+    assert b.next_word(5004) == 10004
+    assert b.word_range_at(3000) == Range.new(2, 5002)
+    assert b.next_word(10004) == 10005
+}
+
+test "a CRLF whose halves meet by deletion becomes one line break" {
+    let left = std.text.repeat("a", 5000)
+    let b = Buffer.from_text("${left}\r")
+    let _ = b.replace(Range.new(5001, 5001), "x\n${left}")
+    assert b.line_count() == 3
+    let _ = b.replace(Range.new(5001, 5002), "")
+    assert b.line_count() == 2
+    assert b.line_range(0) == Range.new(0, 5000)
+    assert_well_formed(b)
+    let _ = b.replace(Range.new(5001, 5001), "-")
+    assert b.line_count() == 3
+    assert_well_formed(b)
+}
+
+test "a line feed typed between chunks joins the carriage return before it" {
+    let b = Buffer.from_text(std.text.repeat("\r", 9000))
+    let seam = b.chunk(0).len()
+    let _ = b.replace(Range.new(seam, seam), "\n")
+    assert b.line_count() == 9001
+    assert b.line_for_offset(seam + 1) == seam
+    assert_well_formed(b)
+}
+
+test "a snapshot does not follow later edits" {
+    let b = Buffer.from_text("before")
+    let kept = b.snapshot()
+    let _ = b.replace(Range.new(0, 6), "after")
+    assert kept.text() == "before" && b.text() == "after"
+}
+
+test "a keystroke in a long document rewrites one chunk" {
+    let b = Buffer.from_text(std.text.repeat("some words here\n", 60_000))
+    let _ = b.replace(Range.new(480_000, 480_000), "x")
+    let bytes = std.perf.heap_bytes()
+    let _ = b.replace(Range.new(480_001, 480_001), "y")
+    assert std.perf.heap_bytes() - bytes < 4 * CHUNK_MAX
+}
+
+priv fn pick_text(mut t: std.Tape, pieces: Vec<str>, max: u64) -> str {
+    let out = ""
+    for _ in 0..t.pick(max + 1) { out.push(pieces[t.pick(pieces.len())]) }
+    out
+}
+
+/// Everything the buffer answers about `at`, computed from the plain text.
+priv fn assert_offset_matches(b: Buffer, model: str, at: u64) {
+    let off = if at >= model.len() { model.len() } else { model.floor_char_boundary(at) }
+    let head: view str = model[0..off]
+    let size = extent_of(head)
+    let inside_crlf = off > 0 && off < model.len() && model.byte(off) == '\n' && model.byte(off - 1) == '\r'
+    let line = if inside_crlf { size.breaks - 1 } else { size.breaks }
+    assert b.clip(at) == off
+    assert b.offset_to_utf16(at) == size.utf16
+    assert b.offset_from_utf16(size.utf16) == off
+    assert b.scalar_count(Range.new(0, at)) == size.scalars
+    assert b.line_for_offset(at) == line
+
+    let start: u64 = 0
+    for _ in 0..line { start = next_break(model, start) ?? model.len() }
+    let end = next_break(model, start) ?? model.len()
+    let next_line = end
+    if end > start && model.byte(end - 1) == '\n' {
+        end -= 1
+        if end > start && model.byte(end - 1) == '\r' { end -= 1 }
+    }
+    assert b.line_range(line) == Range.new(start, end)
+    if off < end {
+        assert b.next_grapheme(at) == off + std.text.next_grapheme(model[off..end], 0)
+    } else {
+        assert b.next_grapheme(at) == next_line
+    }
+    if off > start { assert b.prev_grapheme(at) == start + std.text.prev_grapheme(model[start..off], off - start) }
+}
+
+test "random edits agree with a plain string" (seed: u64) {
+    let pieces: Vec<str> = [
+        "a", "word ", "\n", "\r", "\r\n", "é", "👍🏽", "漢字", "\u{2028}", "🇸🇪", "\u{301}",
+        std.text.repeat("lorem ipsum ", 60), std.text.repeat("x\r\n", 700), std.text.repeat("é\n", 1500),
+    ]
+    let t = std.tape.fresh(seed)
+    for _ in 0..12 {
+        let model = pick_text(mut t, pieces, 12)
+        let b = Buffer.from_text(model)
+        for _ in 0..40 {
+            let from = t.pick(model.len() + 3)
+            let len = if t.pick(4) == 0 { t.pick(6000) } else { t.pick(4) }
+            let text = if t.pick(3) == 0 { "" } else { pick_text(mut t, pieces, 3) }
+            let start = if from >= model.len() { model.len() } else { model.floor_char_boundary(from) }
+            let stop = if from + len >= model.len() { model.len() } else { model.floor_char_boundary(from + len) }
+            let removed = b.replace(Range.new(from, from + len), text)
+            assert removed == model[start..stop]
+            model = "${model[0..start]}$text${model[stop..]}"
+            assert b.text() == model
+            assert_well_formed(b)
+            assert_offset_matches(b, model, start)
+            assert_offset_matches(b, model, start + text.len())
+            assert_offset_matches(b, model, t.pick(model.len() + 2))
+        }
+    }
+}
