@@ -124,6 +124,15 @@ test "the label counts matches and names the selected one" {
     assert many.label(Range.new(0, 2)) == "12,345 matches"
 }
 
+test "a match next to a character that joins it is not one" {
+    // An Arabic number sign joins what follows it.
+    assert Matches.find(Buffer.from_text("\u{600}x x"), "x").len() == 1
+    assert Matches.find(Buffer.from_text("\u{600}é é"), "é").len() == 1
+    assert Matches.find(Buffer.from_text("éx\u{301} éx"), "x").len() == 1
+    assert Matches.find(Buffer.from_text("İ i"), "i").len() == 2
+    assert Matches.find(Buffer.from_text("\u{212a}é\u{212a}"), "k").len() == 2
+}
+
 test "a document that is one long grapheme is searched quickly" {
     // Looking back from every match would take minutes here.
     assert Matches.find(Buffer.from_text("\u{301}".repeat(100_000)), "\u{301}").len() == 0
@@ -134,4 +143,6 @@ test "a document that is one long grapheme is searched quickly" {
     assert Matches.find(Buffer.from_text("$far${"\u{301}".repeat(100_000)}"), "\u{301}").len() == 0
     assert Matches.find(Buffer.from_text("$far${"🇺🇸".repeat(20_000)}"), "🇸🇺").len() == 0
     assert Matches.find(Buffer.from_text("🇺".repeat(40_000)), "🇺🇺🇺").len() == 0
+    let flags = "${"🇺🇸".repeat(40)}🇧🇷".repeat(2_000)
+    assert Matches.find(Buffer.from_text(flags), "🇧🇷").len() == 2_000
 }

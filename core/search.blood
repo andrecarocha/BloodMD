@@ -152,41 +152,33 @@ priv fn fold_scalars(chunk: str, base: u64, mut text: str, mut shifts: Vec<Shift
     }
 }
 
-/// The grapheme last looked at. Its offsets only go up, so the next one is mostly in it or a few
-/// graphemes on, and one that covers a whole document is walked once, not once per match.
+/// The grapheme last looked at. Its offsets only go up, so looking back never goes past its end, and
+/// one that covers a whole document is walked once, not once per match.
 @derive(Copy)
 priv struct Cluster { start: u64 = 0, end: u64 = 0 }
 
-/// How far to walk from the last grapheme before looking the offset up afresh.
-priv const NEAR: u64 = 256
-
 priv fn Cluster.is_boundary(mut c: Cluster, b: Buffer, at: u64) -> bool {
-    if at > c.end && at - c.end <= NEAR {
-        while c.end < at { c = Cluster { start: c.end, end: b.next_grapheme(c.end) } }
-    }
-    if at < c.start || at > c.end {
+    if at > c.end {
         if at >= b.len() { return at == b.len() }
-        let start = b.grapheme_at(at)
+        let start = b.grapheme_at(at, c.end)
         c = Cluster { start, end: b.next_grapheme(start) }
     }
     at == c.start || at == c.end
 }
 
-/// Whether folded offset `at`, which maps to buffer offset `source`, is a grapheme boundary in
-/// `b`. Two plain ASCII bytes always have one between them unless they are "\r\n", so only the
-/// rest asks the buffer.
+/// Whether folded offset `at`, which maps to buffer offset `source`, is a grapheme boundary in `b`.
+/// Two scalars below U+0300, where the combining marks start, always have one between them unless
+/// they are "\r\n". Folding turns only letters into them, so the folded text can tell. The rest asks
+/// the buffer.
 priv fn Folded.is_boundary(f: Folded, b: Buffer, mut near: Cluster, at: u64, source: u64) -> bool {
-    if at > 0 && f.is_plain(at - 1) && f.is_plain(at) {
-        return f.text.byte(at - 1) != '\r' || f.text.byte(at) != '\n'
+    if at > 0 && at < f.text.len() && f.text.byte(at) < 0xCC {
+        let before = f.text.byte(at - 1)
+        // The byte before may follow a lead byte under 0xCC.
+        if before < 128 || (f.text.byte(at - 2) >= 0xC2 && f.text.byte(at - 2) < 0xCC) {
+            return before != '\r' || f.text.byte(at) != '\n'
+        }
     }
     near.is_boundary(b, source)
-}
-
-/// Whether folded byte `ix` is an ASCII scalar of the buffer's own.
-priv fn Folded.is_plain(f: Folded, ix: u64) -> bool {
-    if ix >= f.text.len() || f.text.byte(ix) >= 128 { return false }
-    let next = count_leading(f.shifts) { s => s.folded + s.folded_len <= ix }
-    next == f.shifts.len() || f.shifts[next].folded > ix
 }
 
 /// Buffer offset for folded offset `at`. Inside a scalar that folded to several, a start maps to
