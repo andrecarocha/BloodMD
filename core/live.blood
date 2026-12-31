@@ -1,0 +1,269 @@
+/// Live preview for the Formatted view: what each line hides or draws differently while the caret
+/// is elsewhere. The top-level block that holds the selection is active and shows its source, so
+/// markup stays editable where the user works.
+namespace core
+
+/// Draws `with` in place of the line's bytes `range`. An empty `with` hides them.
+@derive(Eq, Show)
+pub struct Replace {
+    pub range: Range
+    pub with: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum LineKind {
+    Text
+    /// Markup with nothing to show: fences of code blocks with a body, setext underlines and
+    /// front matter fences.
+    Collapsed
+    /// A thematic break, drawn as a horizontal line.
+    Rule
+    /// `table` is the index in `Structure.tables`.
+    TableRow { table: u64, row: TableRow }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TableRow {
+    Head
+    /// The `| --- |` line, which the grid replaces with a border.
+    Delimiter
+    Body(u64)
+}
+
+@derive(Eq, Show)
+pub struct LinePlan {
+    pub kind: LineKind
+    /// Sorted and apart, on character boundaries of the line.
+    pub replace: Vec<Replace> = []
+    /// Where the `[ ]` or `[x]` of a task is in the line.
+    pub task: Option<Range> = Option.None
+}
+
+/// The lines that show their source for the byte range `selection`. One that ends at the start of
+/// a line, as after a triple click or shift+down, leaves that line out, unless the line would
+/// collapse to nothing under the caret. `spans` and `s` are what `analyze` returns for the text
+/// of `b`.
+pub fn active_for_selection(b: Buffer, spans: Vec<Span>, s: Structure, selection: Range) -> Range {
+    let first = b.line_for_offset(selection.start)
+    let last = b.line_for_offset(selection.end)
+    if selection.end > selection.start && last > first && b.line_range(last).start == selection.end {
+        let collapses = if live_line(b, spans, s, last, Range.new(0, 0)) is .Some(plan) { plan.kind is .Collapsed } else { false }
+        if !collapses { last -= 1 }
+    }
+    active_lines(b, s, first, last)
+}
+
+/// The lines `first` to `last`, both included, and every top-level block that touches them.
+pub fn active_lines(b: Buffer, s: Structure, first: u64, last: u64) -> Range {
+    let start = first
+    let end = last + 1
+    if block_lines(b, s, first) is .Some(lines) && lines.start < start { start = lines.start }
+    if block_lines(b, s, last) is .Some(lines) && lines.end > end { end = lines.end }
+    Range.new(start, end)
+}
+
+/// How to draw line `ix`, or `.None` to draw its source as it is. Lines in `active` show their
+/// source.
+pub fn live_line(b: Buffer, spans: Vec<Span>, s: Structure, ix: u64, active: Range) -> Option<LinePlan> {
+    if active.contains(ix) || ix >= b.line_count() { return .None }
+    let range = b.line_range(ix)
+    if table_row(b, s, ix, range) is .Some(kind) { return .Some(LinePlan { kind }) }
+    let line = b.slice(range)
+    let plan = LinePlan { kind: LineKind.Text }
+    add_markup(mut plan, line, range.start, spans)
+    if plan.replace.is_empty() && !has_entity(s.entities, range) { return .None }
+    add_entities(mut plan, range, s.entities)
+    if is_all_markup(line, plan.replace) {
+        if starts_in(s.rules, range) {
+            plan.kind = LineKind.Rule
+        } else if starts_in(s.collapsed, range) {
+            plan.kind = LineKind.Collapsed
+        }
+    }
+    if plan.replace.is_empty() { .None } else { .Some(plan) }
+}
+
+/// The lines of the top-level block on `line`.
+priv fn block_lines(b: Buffer, s: Structure, line: u64) -> Option<Range> {
+    let at = b.line_range(line).start
+    let i = std.slice.partition_point(s.blocks.view_of(), { r => r.end <= at })
+    if i == s.blocks.len() { return .None }
+    let block = s.blocks[i]
+    let first = b.line_for_offset(block.start)
+    let last = b.line_for_offset(if block.end > block.start { block.end - 1 } else { block.start })
+    if first <= line && line <= last { .Some(Range.new(first, last + 1)) } else { .None }
+}
+
+priv fn table_row(b: Buffer, s: Structure, ix: u64, range: Range) -> Option<LineKind> {
+    let id = std.slice.partition_point(s.tables.view_of(), { t => t.range.end <= range.start })
+    if id == s.tables.len() || s.tables[id].range.start > range.end { return .None }
+    let head = b.line_for_offset(s.tables[id].range.start)
+    if ix == head { return .Some(LineKind.TableRow { table: id, row: TableRow.Head }) }
+    if ix == head + 1 { return .Some(LineKind.TableRow { table: id, row: TableRow.Delimiter }) }
+    let r = std.slice.partition_point(s.tables[id].rows.view_of(), { row => row.len() > 0 && row[0].range.start < range.start })
+    if r == s.tables[id].rows.len() { return .None }
+    if s.tables[id].rows[r].is_empty() || s.tables[id].rows[r][0].range.start > range.end { return .None }
+    .Some(LineKind.TableRow { table: id, row: TableRow.Body(r) })
+}
+
+/// Whether one of the sorted `offsets` is on the line at `range`.
+priv fn starts_in(offsets: Vec<u64>, range: Range) -> bool {
+    let i = std.slice.partition_point(offsets.view_of(), { at => at < range.start })
+    i < offsets.len() && offsets[i] < range.end
+}
+
+/// Adds the replacements the spans call for, and the task's box.
+priv fn add_markup(mut plan: LinePlan, line: str, start: u64, spans: Vec<Span>) {
+    let b: [u8] = line
+    let end = start + b.len
+    let i = std.slice.partition_point(spans.view_of(), { s => s.range.end <= start })
+    let floor: u64 = 0
+    while i < spans.len() && spans[i].range.start < end {
+        let style = spans[i].style
+        let from = std.num.max(std.num.max(spans[i].range.start, start) - start, floor)
+        let to = std.num.min(spans[i].range.end, end) - start
+        i += 1
+        if from >= to { continue }
+        let n = plan.replace.len()
+        if style.syntax {
+            // A quote marker takes the space after it. It opens the line or follows whitespace or
+            // another marker; the `>` that closes an autolink follows its URL and keeps the space.
+            let gt = to - 1
+            if b[gt] == '>' && to < b.len && (b[to] == ' ' || b[to] == '\t') {
+                if gt == 0 || b[gt - 1] == '>' || core.commonmark.is_whitespace(core.commonmark.char_before(b, gt)) { to += 1 }
+            }
+            // Whitespace between hidden quote markers goes with them.
+            if n > 0 && plan.replace[n - 1].with.is_empty() && (floor == from || (b[from] == '>' && is_blank(b, floor, from))) {
+                plan.replace[n - 1].range.end = to
+            } else {
+                plan.replace.push(Replace { range: Range.new(from, to) })
+            }
+            floor = to
+        } else if style.list_marker {
+            let marker: view str = line[from..to]
+            let with = match marker {
+                "-" | "*" | "+" => "•",
+                "[ ]" => "☐",
+                "[x]" | "[X]" => "☑",
+                _ => continue,
+            }
+            if to - from == 3 {
+                plan.task = .Some(Range.new(from, to))
+                // The box stands in for a bullet right before it, as in rendered Markdown.
+                if n > 0 && plan.replace[n - 1].with == "•" && is_blank(b, floor, from) {
+                    plan.replace[n - 1].range.end = from
+                    plan.replace[n - 1].with = ""
+                }
+            }
+            plan.replace.push(Replace { range: Range.new(from, to), with })
+            floor = to
+        }
+    }
+}
+
+priv fn has_entity(entities: Vec<Entity>, line: Range) -> bool {
+    let i = std.slice.partition_point(entities.view_of(), { e => e.range.end <= line.start })
+    i < entities.len() && entities[i].range.start < line.end
+}
+
+/// Merges the line's character references into the replacements, where they are free.
+priv fn add_entities(mut plan: LinePlan, line: Range, entities: Vec<Entity>) {
+    let i = std.slice.partition_point(entities.view_of(), { e => e.range.end <= line.start })
+    if i == entities.len() || entities[i].range.start >= line.end { return }
+    let markup = std.mem.replace(mut plan.replace, [])
+    let next: u64 = 0
+    let floor: u64 = 0
+    while i < entities.len() && entities[i].range.start < line.end {
+        let from = std.num.max(entities[i].range.start, line.start) - line.start
+        let to = std.num.min(entities[i].range.end, line.end) - line.start
+        while next < markup.len() && markup[next].range.start < from {
+            floor = markup[next].range.end
+            plan.replace.push(markup[next].clone())
+            next += 1
+        }
+        if from < to && floor <= from && (next == markup.len() || markup[next].range.start >= to) {
+            plan.replace.push(Replace { range: Range.new(from, to), with: entities[i].text.clone() })
+            floor = to
+        }
+        i += 1
+    }
+    while next < markup.len() {
+        plan.replace.push(markup[next].clone())
+        next += 1
+    }
+}
+
+/// Whether hidden markup and whitespace are all there is on the line.
+priv fn is_all_markup(line: str, replace: Vec<Replace>) -> bool {
+    if replace.is_empty() { return false }
+    let at: u64 = 0
+    for r in replace {
+        if !r.with.is_empty() || !is_blank(line, at, r.range.start) { return false }
+        at = r.range.end
+    }
+    is_blank(line, at, line.len())
+}
+
+priv fn is_blank(b: [u8], from: u64, to: u64) -> bool { core.commonmark.skip_whitespace(b, from, to) >= to }
+
+/// A line as drawn: its text and how offsets in it relate to offsets in the source line.
+@derive(Eq, Show)
+pub struct DisplayLine {
+    pub text: str
+    /// Cover the line and its text without gaps, in order.
+    pub segments: Vec<Segment>
+    priv len: u64
+}
+
+/// A stretch of the line, drawn as it is or substituted.
+@derive(Copy, Eq, Show)
+pub struct Segment {
+    pub buffer: Range
+    pub display: Range
+    pub substituted: bool
+}
+
+/// `replace` is sorted and apart, as in a `LinePlan`.
+pub fn DisplayLine.new(line: str, replace: Vec<Replace>) -> DisplayLine {
+    let d = DisplayLine { text: "", segments: [], len: line.len() }
+    let at: u64 = 0
+    for r in replace {
+        add_source(mut d, line, at, r.range.start)
+        let start = d.text.len()
+        d.text.push(r.with)
+        d.segments.push(Segment { buffer: r.range, display: Range.new(start, d.text.len()), substituted: true })
+        at = r.range.end
+    }
+    add_source(mut d, line, at, line.len())
+    d
+}
+
+priv fn add_source(mut d: DisplayLine, line: str, from: u64, to: u64) {
+    if from >= to { return }
+    let start = d.text.len()
+    let part: view str = line[from..to]
+    d.text.push(part)
+    d.segments.push(Segment { buffer: Range.new(from, to), display: Range.new(start, d.text.len()), substituted: false })
+}
+
+/// Where the source offset `offset` is drawn. One in a substituted stretch is drawn at its start.
+pub fn DisplayLine.to_display(d: DisplayLine, offset: u64) -> u64 {
+    let i = std.slice.partition_point(d.segments.view_of(), { s => s.buffer.end <= offset })
+    if i == d.segments.len() { return d.text.len() }
+    let s = d.segments[i]
+    if s.substituted { s.display.start } else { s.display.start + offset - s.buffer.start }
+}
+
+/// The source offset for the display offset `ix`. Next to hidden markup that is the end of the
+/// shown text before it, if there is any, so a click after `bold` in `**bold**` lands inside the
+/// delimiters.
+pub fn DisplayLine.to_buffer(d: DisplayLine, ix: u64) -> u64 {
+    let i = std.slice.partition_point(d.segments.view_of(), { s => s.display.end < ix })
+    while i < d.segments.len() {
+        let s = d.segments[i]
+        if !s.substituted { return s.buffer.start + ix - s.display.start }
+        if ix < s.display.end { return if ix == s.display.start { s.buffer.start } else { s.buffer.end } }
+        i += 1
+    }
+    d.len
+}

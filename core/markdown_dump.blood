@@ -1,0 +1,183 @@
+/// Prints the analysis of a document and its Formatted lines as text, to compare with the golden
+/// files and the output of `tools/oracle`.
+namespace core
+
+pub fn dump_markdown(text: str) -> str {
+    let out = ""
+    let (spans, s) = analyze(text)
+    if front_matter(text) is .Some(front) {
+        out.push("front ")
+        dump_range(mut out, front)
+        out.push("\n")
+    }
+    let words = stats(text)
+    let minutes = words.reading_minutes()
+    out.push("words ${words.words} minutes $minutes\n")
+    for span in spans {
+        out.push("span ")
+        dump_range(mut out, span.range)
+        out.push(" ")
+        dump_style(mut out, span.style)
+        out.push("\n")
+    }
+    for block in s.blocks {
+        out.push("block ")
+        dump_range(mut out, block)
+        out.push("\n")
+    }
+    for at in s.rules { out.push("rule $at\n") }
+    for at in s.collapsed { out.push("collapsed $at\n") }
+    for h in s.headings {
+        out.push("heading ${h.level} ${h.offset} ")
+        dump_quoted(mut out, h.title)
+        out.push("\n")
+    }
+    for e in s.entities {
+        out.push("entity ")
+        dump_range(mut out, e.range)
+        out.push(" ")
+        dump_quoted(mut out, e.text)
+        out.push("\n")
+    }
+    for t in s.tables { dump_table(mut out, t) }
+    let b = Buffer.from_text(text)
+    for ix in 0..b.line_count() { dump_line(mut out, b, spans, s, ix) }
+    out
+}
+
+priv fn dump_line(mut out: str, b: Buffer, spans: Vec<Span>, s: Structure, ix: u64) {
+    // An active range that holds no line.
+    let plan = live_line(b, spans, s, ix, Range.new(0, 0))
+    let range = b.line_range(ix)
+    out.push("line $ix ")
+    dump_range(mut out, range)
+    out.push(if plan is .Some(p) { dump_kind(p.kind) } else { " source" })
+    out.push(" active ")
+    dump_range(mut out, active_lines(b, s, ix, ix))
+    if ix > 0 {
+        out.push(" selected ")
+        dump_range(mut out, active_for_selection(b, spans, s, Range.new(b.line_range(ix - 1).start, range.start)))
+    }
+    if heading_at(s.headings, range.start) is .Some(h) { out.push(" heading $h") }
+    out.push("\n")
+    let .Some(p) = plan else { return }
+    for r in p.replace {
+        out.push("  replace ")
+        dump_range(mut out, r.range)
+        out.push(" ")
+        dump_quoted(mut out, r.with)
+        out.push("\n")
+    }
+    if p.task is .Some(task) {
+        out.push("  task ")
+        dump_range(mut out, task)
+        out.push("\n")
+    }
+    if p.replace.is_empty() { return }
+    let line = b.line(ix)
+    let shown = DisplayLine.new(line, p.replace)
+    out.push("  shown ")
+    dump_quoted(mut out, shown.text)
+    out.push("\n  to_display")
+    for at in 0..line.len() + 1 { out.push(" ${shown.to_display(at)}") }
+    out.push("\n  to_buffer")
+    for at in 0..shown.text.len() + 1 { out.push(" ${shown.to_buffer(at)}") }
+    out.push("\n")
+}
+
+priv fn dump_kind(kind: LineKind) -> str {
+    match kind {
+        .Text => " text",
+        .Collapsed => " collapsed",
+        .Rule => " rule",
+        .TableRow { table, row } => match row {
+            .Head => " table $table head",
+            .Delimiter => " table $table delimiter",
+            .Body(r) => " table $table row $r",
+        },
+    }
+}
+
+priv fn dump_table(mut out: str, t: Table) {
+    out.push("table ")
+    dump_range(mut out, t.range)
+    for a in t.align {
+        out.push(match a {
+            .None => " none",
+            .Left => " left",
+            .Center => " center",
+            .Right => " right",
+        })
+    }
+    out.push("\n")
+    dump_cells(mut out, "head", t.head)
+    for i in 0..t.rows.len() { dump_cells(mut out, "$i", t.rows[i]) }
+}
+
+priv fn dump_cells(mut out: str, label: str, row: Vec<Cell>) {
+    for i in 0..row.len() {
+        out.push("  cell $label $i ")
+        dump_range(mut out, row[i].range)
+        out.push(" ")
+        dump_quoted(mut out, row[i].content.text)
+        for run in row[i].content.runs {
+            out.push(" ${run.len}:")
+            dump_style(mut out, run.style)
+        }
+        out.push("\n")
+    }
+}
+
+priv fn dump_range(mut out: str, r: Range) { out.push("${r.start}..${r.end}") }
+
+priv fn dump_style(mut out: str, s: Style) {
+    let names = ""
+    if s.heading > 0 { names.push(",h${s.heading}") }
+    if s.strong { names.push(",strong") }
+    if s.emphasis { names.push(",emphasis") }
+    if s.strikethrough { names.push(",strikethrough") }
+    if s.code { names.push(",code") }
+    if s.code_block { names.push(",code_block") }
+    if s.link { names.push(",link") }
+    if s.url { names.push(",url") }
+    if s.quote { names.push(",quote") }
+    if s.syntax { names.push(",syntax") }
+    if s.list_marker { names.push(",list_marker") }
+    if s.html { names.push(",html") }
+    if s.meta { names.push(",meta") }
+    if names.is_empty() { names.push(",plain") }
+    let rest: view str = names[1..]
+    out.push(rest)
+}
+
+priv fn dump_quoted(mut out: str, text: str) {
+    out.push("\"")
+    let b: [u8] = text
+    let from: u64 = 0
+    for i in 0..b.len {
+        let c = b[i]
+        if c >= 0x20 && c != 0x7F && c != '"' && c != '\\' { continue }
+        let part: view str = text[from..i]
+        out.push(part)
+        from = i + 1
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if c == '\t' {
+            out.push("\\t")
+        } else {
+            let digits = "0123456789abcdef"
+            let high: view str = digits[(c >> 4).to_u64()..(c >> 4).to_u64() + 1]
+            let low: view str = digits[(c & 15).to_u64()..(c & 15).to_u64() + 1]
+            out.push("\\x$high$low")
+        }
+    }
+    let rest: view str = text[from..]
+    out.push(rest)
+    out.push("\"")
+}

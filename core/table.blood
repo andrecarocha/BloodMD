@@ -9,3 +9,184 @@ pub enum Align {
     Center
     Right
 }
+
+@derive(Eq, Show)
+pub struct Table {
+    /// Source range of the whole table.
+    pub range: Range
+    /// Covers everything column widths depend on: the column count and each cell's shown text and
+    /// styles. The source is not enough, since a link definition elsewhere changes a cell.
+    pub content_hash: u64 = 0
+    pub align: Vec<Align> = []
+    pub head: Vec<Cell> = []
+    /// Every row has as many cells as `head`.
+    pub rows: Vec<Vec<Cell>> = []
+}
+
+@derive(Eq, Show)
+pub struct Cell {
+    pub content: Inline
+    /// Source range. Cells added to a short row are empty and sit at its end.
+    pub range: Range
+}
+
+/// Plain text and the styled runs that cover it.
+@derive(Eq, Show)
+pub struct Inline {
+    pub text: str = ""
+    pub runs: Vec<InlineRun> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct InlineRun {
+    /// Bytes of the text.
+    pub len: u64
+    pub style: Style
+}
+
+priv fn Inline.add(mut inline: Inline, text: str, style: Style) {
+    if text.is_empty() { return }
+    inline.text.push(text)
+    let n = inline.runs.len()
+    if n > 0 && inline.runs[n - 1].style == style {
+        inline.runs[n - 1].len += text.len()
+    } else {
+        inline.runs.push(InlineRun { len: text.len(), style })
+    }
+}
+
+/// Builds one table from the parser's events after its start.
+priv struct TableBuilder {
+    table: Table
+    row: Vec<Cell> = []
+    cell: Option<Cell> = Option.None
+    /// How many elements of each style are open in the cell.
+    strong: u64 = 0
+    emphasis: u64 = 0
+    strikethrough: u64 = 0
+    links: u64 = 0
+}
+
+priv fn table_builder(range: Range, align: [Align]) -> TableBuilder {
+    let columns: Vec<Align> = []
+    for a in align { columns.push(a) }
+    TableBuilder { table: Table { range, align: columns } }
+}
+
+/// Takes the next event, whose range is in the parser's text. True at the end of the table.
+priv fn table_event(mut t: TableBuilder, p: core.commonmark.Parser, b: [u8], e: core.commonmark.Event, range: Range) -> bool {
+    if e.kind is .TableCell {
+        if e.ends {
+            if std.mem.replace(mut t.cell, .None) is .Some(cell) { t.row.push(cell) }
+        } else {
+            t.cell = .Some(Cell { content: Inline {}, range })
+            t.strong = 0
+            t.emphasis = 0
+            t.strikethrough = 0
+            t.links = 0
+        }
+        return false
+    }
+    if e.ends {
+        match e.kind {
+            .TableHead => { t.table.head = std.mem.replace(mut t.row, []) }
+            .TableRow => t.table.rows.push(std.mem.replace(mut t.row, [])),
+            .Table => return true,
+            .Strong => { t.strong -= 1 }
+            .Emphasis => { t.emphasis -= 1 }
+            .Strikethrough => { t.strikethrough -= 1 }
+            .Link | .Image => { t.links -= 1 }
+            _ => {}
+        }
+        return false
+    }
+    let style = Style {
+        strong: t.strong > 0
+        emphasis: t.emphasis > 0
+        strikethrough: t.strikethrough > 0
+        link: t.links > 0
+    }
+    let text = match e.kind {
+        .Strong => {
+            t.strong += 1
+            return false
+        }
+        .Emphasis => {
+            t.emphasis += 1
+            return false
+        }
+        .Strikethrough => {
+            t.strikethrough += 1
+            return false
+        }
+        .Link | .Image => {
+            t.links += 1
+            return false
+        }
+        .Text | .Entity | .Backslash => unbreak(p.text_of(b, p.nodes[e.node])),
+        .Code => {
+            style.code = true
+            p.text_of(b, p.nodes[e.node])
+        }
+        .InlineHtml => {
+            style.html = true
+            p.text_of(b, p.nodes[e.node])
+        }
+        .FootnoteReference => {
+            let label = p.footnote_text(b, p.nodes[e.node])
+            "[$label]"
+        }
+        .SoftBreak => " ",
+        .HardBreak => "\n",
+        _ => return false,
+    }
+    if t.cell is .Some(_) {
+        let cell = std.mem.replace(mut t.cell, .None) ?? return false
+        cell.content.add(text, style)
+        t.cell = .Some(cell)
+    }
+    false
+}
+
+priv fn finish_table(move t: TableBuilder) -> Table {
+    let table = move t.table
+    let width = table.head.len()
+    for row in mut table.rows {
+        let end = if row.len() > 0 { row[row.len() - 1].range.end } else { 0 }
+        row.truncate(width)
+        while row.len() < width { row.push(Cell { content: Inline {}, range: Range.new(end, end) }) }
+    }
+    let hash = std.hash.Fnv64.new()
+    hash_row(mut hash, table.head)
+    for row in table.rows { hash_row(mut hash, row) }
+    table.content_hash = hash.finish()
+    table
+}
+
+priv fn hash_row(mut hash: std.hash.Fnv64, row: Vec<Cell>) {
+    hash_number(mut hash, row.len())
+    for cell in row {
+        hash_number(mut hash, cell.content.text.len())
+        hash.update(cell.content.text)
+        for run in cell.content.runs {
+            hash_number(mut hash, run.len)
+            let s = run.style
+            let flags: [u8; 6] = [
+                flag(s.strong), flag(s.emphasis), flag(s.strikethrough), flag(s.code), flag(s.link), flag(s.html),
+            ]
+            hash.update(flags)
+        }
+    }
+}
+
+priv fn flag(on: bool) -> u8 { if on { 1 } else { 0 } }
+
+priv fn hash_number(mut hash: std.hash.Fnv64, n: u64) {
+    let bytes: [u8; 8] = [0; 8]
+    let left = n
+    for i in 0..8 {
+        bytes[i] = left.to_u8()
+        left >>= 8
+    }
+    hash.update(bytes)
+}
