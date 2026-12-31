@@ -41,7 +41,7 @@ Lines that did not change since the last frame keep their layout, because measur
 `App.update` handles a message and never blocks. Work that needs AppKit or the disk is queued in
 `App.todo` as an `Ask`, and `App.run` does it between frames. A panel can therefore run its own event
 loop while no update is in progress. Input that arrives while work is waiting joins the same queue, so
-keys, clicks and shortcuts always happen in the order the user made them.
+keys, clicks and shortcuts in a window happen in the order the user made them.
 
 Two threads help the window thread:
 

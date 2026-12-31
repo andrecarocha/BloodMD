@@ -124,61 +124,118 @@ priv fn windows(texts: Vec<str>) -> App needs { Measure } {
     for ix in 0..a.wins.len() {
         a.wins[ix].host = 1
         a.wins[ix].layout()
-        a.front = a.wins[ix].id
     }
     a
 }
 
-/// Does what the loop does with waiting work, with `clip` on the clipboard.
+/// Does the loop's part of the waiting work, with `clip` on the clipboard.
 priv fn work(mut a: App, clip: str) needs { Measure } {
     while a.todo.try_remove(0) is .Some((id, ask)) {
         let .Some((id, ask)) = a.perform(id, ask, 0) else { continue }
-        if ask is .Paste { if a.find(id) is .Some(ix) {
-            a.wins[ix].paste(clip, 0)
-            a.lay(ix, 0)
-        } }
+        if ask is .Paste { a.paste(id, clip, 0) }
     }
 }
 
+/// The text `ui` delivers for a shortcut.
+priv fn chord(c: Command) -> str { "\u{FDD0}${c.id()}" }
+
+priv fn body(a: App, ix: u64) -> str { a.wins[ix].editor.doc.text() }
+
 test "input after a paste waits for it" {
     provide { Measure.Fixed } {
+        let inputs: Vec<Msg> = [
+            .Text(1, "y"), .Compose(1, "z", 1), .Key(1, .Enter, ui.Mods {}), .Down(1, 400.0, 400.0, 1, false)
+            .Move(1, 400.0, 400.0), .Up(1, 400.0, 400.0), .Wheel(1, 400.0, 400.0, 1.0), .Leave(1), .Text(1, chord(.Bold))
+        ]
+        for next in inputs {
+            let a = windows([""])
+            a.handle(.Text(1, chord(.Paste)), 0)
+            a.handle(next.clone(), 0)
+            assert a.todo.len() == 2 && body(a, 0) == ""
+            a.event(.Command(Command.Bold.id()), 0)
+            assert a.todo.len() == 3 && body(a, 0) == ""
+        }
         let a = windows([""])
-        a.input(1, .Run(1, .Paste), 0)
-        a.input(1, .Text(1, "y"), 0)
-        a.input(1, .Compose(1, "z", 1), 0)
-        a.input(1, .Down(1, 400.0, 400.0, 1, false), 0)
-        assert a.todo.len() == 4 && a.wins[0].editor.doc.text() == "" && a.wins[0].editor.marked is .None
+        a.handle(.Text(1, chord(.Paste)), 0)
+        a.handle(.Text(1, "y"), 0)
         work(mut a, "one ")
-        assert a.wins[0].editor.doc.text().starts_with("one y")
+        assert body(a, 0) == "one y"
     }
 }
 
 test "a key that waited for a paste moves through the pasted lines" {
     provide { Measure.Fixed } {
-        let a = windows(["old"])
-        a.input(1, .Run(1, .SelectAll), 0)
-        a.input(1, .Run(1, .Paste), 0)
-        a.input(1, .Key(1, .Up, ui.Mods {}), 0)
-        a.input(1, .Text(1, "x"), 0)
-        work(mut a, "ééé\né")
-        assert a.wins[0].editor.doc.text() == "éxéé\né"
-        // Each key sees what the one before it drew.
-        a.input(1, .Run(1, .Paste), 0)
-        a.input(1, .Key(1, .Enter, ui.Mods {}), 0)
-        a.input(1, .Key(1, .Enter, ui.Mods {}), 0)
-        a.input(1, .Key(1, .Up, ui.Mods {}), 0)
-        a.input(1, .Text(1, "y"), 0)
-        work(mut a, "1")
-        assert a.wins[0].editor.doc.text() == "éx1\ny\néé\né"
+        let a = windows(["a long first line"])
+        a.handle(.Text(1, chord(.SelectAll)), 0)
+        a.handle(.Text(1, chord(.Paste)), 0)
+        a.handle(.Key(1, .Up, ui.Mods {}), 0)
+        a.handle(.Text(1, "x"), 0)
+        work(mut a, "one\ntwo")
+        assert body(a, 0) == "onex\ntwo"
+    }
+}
+
+test "each waiting key sees what the one before it drew" {
+    provide { Measure.Fixed } {
+        let a = windows([""])
+        a.handle(.Text(1, chord(.Paste)), 0)
+        a.handle(.Key(1, .Enter, ui.Mods {}), 0)
+        a.handle(.Key(1, .Enter, ui.Mods {}), 0)
+        a.handle(.Key(1, .Up, ui.Mods {}), 0)
+        a.handle(.Text(1, "y"), 0)
+        work(mut a, "one")
+        assert body(a, 0) == "one\ny\n"
     }
 }
 
 test "a shortcut acts on the window it was pressed in, and a menu on the front one" {
     provide { Measure.Fixed } {
-        let a = windows(["one", "two"])
-        a.input(1, .Run(1, .SelectAll), 0)
-        assert a.wins[0].editor.doc.selected_text() == "one" && a.wins[1].editor.doc.selected_text() == ""
-        a.input(0, .Run(0, .SelectAll), 0)
-        assert a.wins[1].editor.doc.selected_text() == "two"
+        let a = windows(["one", "two", "three"])
+        a.handle(.Text(2, chord(.SelectAll)), 0)
+        assert [w.editor.doc.selected_text() for w in a.wins] == ["", "two", ""]
+        a.event(.Command(Command.Heading1.id()), 0)
+        assert [w.editor.doc.text() for w in a.wins] == ["one", "two", "# three"]
+        // The window it was pressed in has closed since.
+        a.handle(.Text(99, chord(.Heading1)), 0)
+        assert body(a, 2) == "three"
+    }
+}
+
+test "a command lays out the window it acted on before the next key" {
+    provide { Measure.Fixed } {
+        let ids: Vec<u64> = [0, 99]
+        for id in ids {
+            let a = windows(["one", "two"])
+            a.handle(.Run(id, .Heading1), 0)
+            assert body(a, 1) == "# two" && a.wins[1].editor.frame.lines[0].range.end == 5
+        }
+    }
+}
+
+/// Notes each window brought forward.
+layer Desk.Noted(seen: std.sync.Channel<u64>): mac.Desk {
+    fn bring_front(host: u64) { let _ = seen.send(host) }
+    fn alert(_host: u64, _token: u64, _critical: bool, _title: str, _detail: str, _buttons: str) -> bool { true }
+}
+
+test "a file that takes the untouched launch window's place brings it forward" {
+    let seen = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move seen)
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Noted(seen) } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        std.sys.Fs.write(path, b"text")?
+        let a = App {}
+        for _ in 0..2 { a.add(core.Document.new(), File {}) }
+        a.wins[0].host = 7
+        a.launch = 1
+        a.open([path.clone()])
+        assert a.wins.len() == 2 && body(a, 0) == "text" && seen.try_recv().ok() == .Some(7) && a.front == 1
+        // One that is already open comes forward too.
+        a.add(core.Document.new(), File {})
+        assert a.front == 3
+        a.open([path])
+        assert a.wins.len() == 3 && seen.try_recv().ok() == .Some(7) && a.front == 1
     }
 }

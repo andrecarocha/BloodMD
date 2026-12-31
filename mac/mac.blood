@@ -21,6 +21,7 @@ pub extern service Sys {
     fn next(mut kind: u32, mut a: u64, mut b: u64, mut text: [u8]) -> i64 = "bloodmd_mac_next"
     fn set_menus(spec: [u8]) = "bloodmd_mac_set_menus"
     fn disable(ids: [u64]) = "bloodmd_mac_disable"
+    fn need_window(ids: [u64]) = "bloodmd_mac_need_window"
     fn is_dark() -> bool = "bloodmd_mac_is_dark"
     fn bring_front(host: u64) = "bloodmd_mac_bring_front"
     fn set_document(host: u64, edited: bool, path: [u8]) = "bloodmd_mac_set_document"

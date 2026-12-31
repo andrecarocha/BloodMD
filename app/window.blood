@@ -325,6 +325,8 @@ pub fn Win.command(mut w: Win, c: Command, now: u64) -> Option<Ask> {
 
 pub fn Win.paste(mut w: Win, text: str, now: u64) {
     if w.find.focused {
+        // Text being composed stays, unless the whole query is selected.
+        w.find.marked = .None
         w.find.insert(text, false)
         w.query_changed(now)
     } else {
@@ -366,6 +368,7 @@ pub fn Win.key(mut w: Win, k: ui.KeyIn, m: ui.Mods, now: u64) {
     }
     let s = m.shift
     match k {
+        .Enter | .Tab if m.cmd || m.ctrl => {}
         .Space => w.editor.type_text(" ", now)
         .Enter => w.editor.apply(now) { mut d => d.newline(now) }
         .Tab => if s { w.editor.apply(now) { mut d => d.indent(true, now) } } else { w.editor.apply(now) { mut d => d.tab(now) } }

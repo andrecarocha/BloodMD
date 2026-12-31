@@ -54,7 +54,7 @@ layer Measure.Live(host: u64): Measure needs { ui.WindowHost } {
     }
 }
 
-pub fn App.find(a: App, id: u64) -> Option<u64> {
+priv fn App.find(a: App, id: u64) -> Option<u64> {
     for i in 0..a.wins.len() { if a.wins[i].id == id { return .Some(i) } }
     .None
 }
@@ -78,7 +78,14 @@ priv fn App.any_host(a: App) -> u64 {
 
 pub fn App.add(mut a: App, move doc: core.Document, move file: File) {
     a.wins.push(Win.new(a.next_id, move doc, move file))
+    a.front = a.next_id
     a.next_id += 1
+}
+
+/// Brings window `ix` forward. Commands go to it at once, since macOS reports the change later.
+priv fn App.bring_front(mut a: App, ix: u64) needs { mac.Desk } {
+    a.front = a.wins[ix].id
+    if a.wins[ix].host != 0 { mac.Desk.bring_front(a.wins[ix].host) }
 }
 
 /// Tells the user something on the front window, after any sheet it already shows.
@@ -105,7 +112,7 @@ priv fn App.ask(mut a: App, ix: u64, q: Question, title: str, detail: str) needs
 pub fn App.open(mut a: App, paths: Vec<str>) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume } {
     let failed: Vec<(str, str)> = []
     for path in paths {
-        if a.showing(path) is .Some(ix) { mac.Desk.bring_front(a.wins[ix].host); continue }
+        if a.showing(path) is .Some(ix) { a.bring_front(ix); continue }
         try {
             let got = files.open_or_create(path)?
             let file = File { path: .Some(path.clone()), stamp: got.stamp }
@@ -130,7 +137,7 @@ priv fn App.showing(a: App, path: str) -> Option<u64> needs { std.sys.Fs, files.
 }
 
 /// Shows a document in a new window, or in the launch window while that is untouched.
-priv fn App.show(mut a: App, move doc: core.Document, move file: File) {
+priv fn App.show(mut a: App, move doc: core.Document, move file: File) needs { mac.Desk } {
     if a.find(a.launch) is .Some(ix) {
         a.launch = 0
         let old = a.wins[ix]
@@ -142,6 +149,8 @@ priv fn App.show(mut a: App, move doc: core.Document, move file: File) {
             w.key = old.key
             w.sync_keyboard(0)
             a.wins[ix] = w
+            // It may be behind a newer window, or minimized.
+            a.bring_front(ix)
             return
         }
     }
@@ -156,7 +165,8 @@ priv fn desktop_reason(e: ui.desktop.Error) -> str {
 }
 
 priv fn App.open_panel(mut a: App) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
-    // Only a file opened from Finder or the Dock takes the untouched window's place.
+    // A document picked in this panel gets a window of its own, unlike one that Finder, the Dock or the
+    // command line names.
     a.launch = 0
     let options = ui.desktop.OpenFileOptions { prompt: .Some("Open"), allows_multiple: true }
     try {
@@ -337,6 +347,8 @@ pub fn App.perform(mut a: App, id: u64, move ask: Ask, now: u64) -> Option<(u64,
 /// drawn. Returns the work it leaves for the loop.
 priv fn App.act(mut a: App, id: u64, move m: Msg, now: u64) -> Option<(u64, Ask)> needs { Measure } {
     let rest: Option<(u64, Ask)> = .None
+    // A command may act on another window than the one it names.
+    let any = m is .Run(_, _)
     if m is .Run(_, c) {
         rest = a.command(id, c, now)
     } else if a.find(id) is .Some(ix) {
@@ -352,13 +364,25 @@ priv fn App.act(mut a: App, id: u64, move m: Msg, now: u64) -> Option<(u64, Ask)
             _ => {}
         }
     }
-    for ix in 0..a.wins.len() { if a.wins[ix].id == id || id == 0 { a.lay(ix, now) } }
+    for ix in 0..a.wins.len() { if any || a.wins[ix].id == id { a.lay(ix, now) } }
     rest
 }
 
 priv fn App.update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>, now: u64) needs { Measure, mac.Sys } {
     match move m {
         .Native => a.drain(now)
+        .Change(id, info) => {
+            a.handle(.Change(id, info), now)
+            c.focus(ui.key("root"))
+        }
+        other => a.handle(move other, now)
+    }
+}
+
+/// Handles a message that came from `ui`.
+pub fn App.handle(mut a: App, move m: Msg, now: u64) needs { Measure } {
+    match move m {
+        .Native => {}
         .QuitAsked => a.quitting = true
         .CloseAsked(id) => a.todo.push((id, .Close))
         .Change(id, info) => if a.find(id) is .Some(ix) {
@@ -367,7 +391,6 @@ priv fn App.update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>, now: u64) needs
             a.wins[ix].key = info.focused
             if info.focused { a.front = id }
             a.wins[ix].sync_keyboard(now)
-            c.focus(ui.key("root"))
             a.lay(ix, now)
         }
         .Tick(id) => if a.find(id) is .Some(ix) {
@@ -391,7 +414,7 @@ priv fn App.update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>, now: u64) needs
 }
 
 /// Brings window `ix`'s layout and word count up to its state.
-pub fn App.lay(mut a: App, ix: u64, now: u64) needs { Measure } {
+priv fn App.lay(mut a: App, ix: u64, now: u64) needs { Measure } {
     if a.wins[ix].host == 0 { return }
     a.wins[ix].layout()
     a.wins[ix].count_words(now)
@@ -401,14 +424,26 @@ pub fn App.lay(mut a: App, ix: u64, now: u64) needs { Measure } {
 /// Takes the shim's waiting events.
 priv fn App.drain(mut a: App, now: u64) needs { Measure, mac.Sys } {
     while mac.next_event() is .Some(e) {
-        match move e {
-            .Command(id) => if Command.from_id(id) is .Some(c) { a.input(0, .Run(0, c), now) }
-            .Open(path) => a.todo.push((0, .Open(path)))
-            .Appearance => a.dark = mac.Sys.is_dark()
-            .Answer { token, button } => a.todo.push((0, .Answer(token, button)))
-            .Reopen => a.todo.push((0, .Reopen))
-        }
+        if e is .Appearance { a.dark = mac.Sys.is_dark() } else { a.event(e, now) }
     }
+}
+
+/// Handles something that happened outside every window's own input.
+pub fn App.event(mut a: App, move e: mac.Event, now: u64) needs { Measure } {
+    match move e {
+        .Command(id) => if Command.from_id(id) is .Some(c) { a.input(0, .Run(0, c), now) }
+        .Open(path) => a.todo.push((0, .Open(path)))
+        .Appearance => {}
+        .Answer { token, button } => a.todo.push((0, .Answer(token, button)))
+        .Reopen => a.todo.push((0, .Reopen))
+    }
+}
+
+/// Pastes into window `id` and lays it out, since input still waiting may depend on what is drawn.
+pub fn App.paste(mut a: App, id: u64, text: str, now: u64) needs { Measure } {
+    let .Some(ix) = a.find(id) else { return }
+    a.wins[ix].paste(text, now)
+    a.lay(ix, now)
 }
 
 /// Reopens what a crash left behind. Returns what to tell the user about it.
@@ -509,6 +544,7 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
         if !ready && r.open_count() > 0 {
             ready = true
             mac.Sys.set_menus(menu_spec())
+            mac.Sys.need_window(idle_commands(.Nowhere))
         }
         while counts.try_recv() is .Ok(c) {
             if a.find(c.win) is .Some(ix) { a.wins[ix].take_count(c) }
@@ -532,11 +568,7 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
                 .Paste => {
                     let text: Option<str> = .None
                     let _ = r.with_window(id) { mut w => text = w.clipboard_read() }
-                    if text is .Some(t) { if a.find(id) is .Some(ix) {
-                        a.wins[ix].paste(t, now)
-                        // Input still waiting may depend on what is drawn.
-                        provide { Measure.Live(a.any_host()) } { a.lay(ix, now) }
-                    } }
+                    if text is .Some(t) { provide { Measure.Live(a.any_host()) } { a.paste(id, t, now) } }
                 }
                 .Save => if a.find(id) is .Some(ix) { a.save(ix, false, .Stay) }
                 .SaveAs => if a.find(id) is .Some(ix) { a.save(ix, true, .Stay) }
@@ -559,7 +591,7 @@ priv fn App.run(mut a: App, mut r: ui.app.Runner<u64, Msg>, wake: i32, move noti
                     .Help => ui.desktop.open_url(HELP_URL) catch { e => a.tell(true, "The help page couldn’t be opened.", desktop_reason(e)) }
                     _ => {}
                 }
-                .Reopen => if a.front_ix() is .Some(ix) { mac.Desk.bring_front(a.wins[ix].host) } else { a.add(core.Document.new(), File {}) }
+                .Reopen => if a.front_ix() is .Some(ix) { a.bring_front(ix) } else { a.add(core.Document.new(), File {}) }
                 .None | .Input(_) => {}
             }
         }

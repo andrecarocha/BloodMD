@@ -176,6 +176,20 @@ test "find counts, steps, wraps and gives the keyboard back" {
     }
 }
 
+test "a paste into the find field keeps text being composed, unless all is selected" {
+    provide { Measure.Fixed } {
+        for (all, query) in [(false, "abcx"), (true, "x")] {
+            let w = window("text")
+            let _ = run(mut w, .Find)
+            write(mut w, "ab")
+            w.compose("c", 1, 0)
+            if all { let _ = run(mut w, .SelectAll) }
+            w.paste("x", 0)
+            assert w.find.query == query && w.find.marked is .None
+        }
+    }
+}
+
 test "undo belongs to the document, never to the find field" {
     provide { Measure.Fixed } {
         let w = window("")

@@ -55,11 +55,20 @@ static SEL panel_action(NSMenuItem *item) {
                                       : NULL;
 }
 
+// Whether a document window is open and not minimized.
+static bool window_on_screen(void) {
+    for (NSWindow *win in NSApp.windows) {
+        if (win.visible && !win.miniaturized && [win.firstResponder isKindOfClass:objc_getClass("UiMetalView")]) return true;
+    }
+    return false;
+}
+
 @interface BmdTarget : NSObject <NSMenuItemValidation>
 @end
 @implementation BmdTarget {
 @public
     NSSet<NSNumber *> *disabled;
+    NSSet<NSNumber *> *needWindow;
 }
 - (void)command:(NSMenuItem *)item {
     if (NSApp.modalWindow) {
@@ -79,6 +88,8 @@ static SEL panel_action(NSMenuItem *item) {
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (NSApp.modalWindow) return panel_action(item) != NULL;
+    // Checked here, because a window tells the app nothing when it is minimized.
+    if ([needWindow containsObject:@(item.tag)] && !window_on_screen()) return NO;
     return ![disabled containsObject:@(item.tag)];
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)ctx {
@@ -246,13 +257,20 @@ void bloodmd_mac_set_menus(const uint8_t *spec, size_t len) {
     }
 }
 
+static NSSet<NSNumber *> *set_of(const uint64_t *ids, size_t n) {
+    NSMutableSet *set = [NSMutableSet new];
+    for (size_t i = 0; i < n; i++) [set addObject:@(ids[i])];
+    return set;
+}
+
 // Greys out exactly these command ids.
 void bloodmd_mac_disable(const uint64_t *ids, size_t n) {
-    @autoreleasepool {
-        NSMutableSet *set = [NSMutableSet new];
-        for (size_t i = 0; i < n; i++) [set addObject:@(ids[i])];
-        g_target->disabled = set;
-    }
+    @autoreleasepool { g_target->disabled = set_of(ids, n); }
+}
+
+// Also greys out these while no document window is on screen.
+void bloodmd_mac_need_window(const uint64_t *ids, size_t n) {
+    @autoreleasepool { g_target->needWindow = set_of(ids, n); }
 }
 
 // Makes the pipe readable. Safe from any thread.
