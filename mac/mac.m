@@ -34,6 +34,11 @@ static void push_event(uint32_t kind, uint64_t a, uint64_t b, NSData *text) {
     [g_events addObject:e];
     // A full pipe already has a wake pending.
     (void)!write(g_pipe[1], "!", 1);
+    // With no window open ui waits for AppKit events instead of the pipe, and an Apple event, such as
+    // a file opened from Finder, isn't one.
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+                                       timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0]
+             atStart:NO];
 }
 
 @interface BmdTarget : NSObject <NSMenuItemValidation>
@@ -70,11 +75,30 @@ static void open_urls(id self, SEL sel, NSApplication *app, NSArray<NSURL *> *ur
     }
 }
 
+// ui's own handler, which only tells windows that are open.
+static BOOL (*g_ui_reopen)(id, SEL, NSApplication *, BOOL);
+
 static BOOL handle_reopen(id self, SEL sel, NSApplication *app, BOOL visible) {
-    (void)self; (void)sel; (void)app;
-    if (visible) return YES;
+    if (visible) return g_ui_reopen ? g_ui_reopen(self, sel, app, visible) : YES;
     push_event(EV_REOPEN, 0, 0, nil);
     return NO;
+}
+
+// Puts the window's buttons where a 38-point title bar wants them. AppKit moves them back whenever it
+// lays out its own, shorter bar.
+static void place_buttons(NSWindow *win) {
+    if (win.styleMask & NSWindowStyleMaskFullScreen) return;
+    NSButton *close = [win standardWindowButton:NSWindowCloseButton];
+    NSButton *mini = [win standardWindowButton:NSWindowMiniaturizeButton];
+    NSButton *zoom = [win standardWindowButton:NSWindowZoomButton];
+    if (!close || !mini || !zoom) return;
+    CGFloat bar = NSHeight(win.frame) - NSHeight(win.contentLayoutRect);
+    CGFloat step = NSMinX(mini.frame) - NSMinX(close.frame);
+    NSPoint at = NSMakePoint(14, bar - 12 - NSHeight(close.frame));
+    for (NSButton *b in @[ close, mini, zoom ]) {
+        if (!NSEqualPoints(b.frame.origin, at)) [b setFrameOrigin:at];
+        at.x += step;
+    }
 }
 
 // Call before the first window opens: files that launched the app arrive while AppKit starts.
@@ -86,13 +110,21 @@ int32_t bloodmd_mac_start(void) {
         fcntl(g_pipe[i], F_SETFL, O_NONBLOCK);
         fcntl(g_pipe[i], F_SETFD, FD_CLOEXEC);
     }
+    for (NSNotificationName name in @[ NSWindowDidResizeNotification, NSWindowDidBecomeKeyNotification, NSWindowDidExitFullScreenNotification ]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {
+            NSWindow *win = n.object;
+            if (win.titlebarAppearsTransparent) place_buttons(win);
+        }];
+    }
     g_events = [NSMutableArray new];
     g_target = [BmdTarget new];
     Class delegate = objc_getClass("UiAppDelegate");
-    // Neither method exists in ui 0.0.28. If a later release adds one, this reports it.
-    bool ok = delegate
-        && class_addMethod(delegate, @selector(application:openURLs:), (IMP)open_urls, "v@:@@")
-        && class_addMethod(delegate, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)handle_reopen, "B@:@B");
+    // ui 0.0.28 has no openURLs method. If a later release adds one, this reports it.
+    bool ok = delegate && class_addMethod(delegate, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
+    if (delegate) {
+        g_ui_reopen = (BOOL (*)(id, SEL, NSApplication *, BOOL))class_replaceMethod(
+            delegate, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)handle_reopen, "B@:@B");
+    }
     if (!ok) fprintf(stderr, "bloodmd: ui's app delegate changed, so opening files from Finder may not work\n");
     return g_pipe[0];
 }
@@ -182,6 +214,9 @@ void bloodmd_mac_disable(const uint64_t *ids, size_t n) {
     g_target->disabled = set;
 }
 
+// Makes the pipe readable. Safe from any thread.
+void bloodmd_mac_wake(void) { (void)!write(g_pipe[1], "!", 1); }
+
 bool bloodmd_mac_is_dark(void) {
     // Also asked before the first window exists.
     NSAppearance *look = [NSApplication sharedApplication].effectiveAppearance;
@@ -189,22 +224,30 @@ bool bloodmd_mac_is_dark(void) {
     return [name isEqualToString:NSAppearanceNameDarkAqua];
 }
 
+void bloodmd_mac_bring_front(uint64_t host) {
+    NSWindow *win = (__bridge NSWindow *)blood_mac_nswindow(host);
+    if (win.miniaturized) [win deminiaturize:nil];
+    [win makeKeyAndOrderFront:nil];
+}
+
 // Marks the window's close button and gives its title bar the file's icon and path.
 void bloodmd_mac_set_document(uint64_t host, bool edited, const uint8_t *path, size_t len) {
     NSWindow *win = (__bridge NSWindow *)blood_mac_nswindow(host);
     if (!win) return;
     if (win.documentEdited != edited) win.documentEdited = edited;
+    place_buttons(win);
     NSString *file = len ? [NSFileManager.defaultManager stringWithFileSystemRepresentation:(const char *)path length:len] : nil;
     NSURL *url = file ? [NSURL fileURLWithPath:file isDirectory:NO] : nil;
     if (win.representedURL != url && ![win.representedURL isEqual:url]) win.representedURL = url;
 }
 
-// Shows a sheet on `host`, or a panel when `host` is 0. Buttons split by newlines, default first.
-// The answer arrives as EV_ALERT with `a` = token and `b` = the button's index.
+// Shows a sheet on `host`, after any it already shows, or a panel when `host` is 0. Buttons split by
+// newlines, default first. The answer arrives as EV_ALERT with `a` = token and `b` = the button's
+// index, or the number of buttons for a sheet that ended without an answer.
 bool bloodmd_mac_alert(uint64_t host, uint64_t token, bool critical, const uint8_t *title, size_t title_len,
                        const uint8_t *detail, size_t detail_len, const uint8_t *buttons, size_t buttons_len) {
     NSWindow *win = host ? (__bridge NSWindow *)blood_mac_nswindow(host) : nil;
-    if (host && (!win || win.attachedSheet)) return false;
+    if (host && !win) return false;
     NSAlert *alert = [NSAlert new];
     alert.alertStyle = critical ? NSAlertStyleCritical : NSAlertStyleWarning;
     alert.messageText = string_of(title, title_len);
@@ -217,10 +260,9 @@ bool bloodmd_mac_alert(uint64_t host, uint64_t token, bool critical, const uint8
         }
     }
     void (^done)(NSModalResponse) = ^(NSModalResponse r) {
-        // A sheet that ends without an answer reports the last button, which is never destructive.
-        uint64_t last = alert.buttons.count - 1;
-        uint64_t i = r >= NSAlertFirstButtonReturn ? (uint64_t)(r - NSAlertFirstButtonReturn) : last;
-        push_event(EV_ALERT, token, i <= last ? i : last, nil);
+        uint64_t count = alert.buttons.count;
+        uint64_t i = r >= NSAlertFirstButtonReturn ? (uint64_t)(r - NSAlertFirstButtonReturn) : count;
+        push_event(EV_ALERT, token, i < count ? i : count, nil);
     };
     if (win) {
         if (win.miniaturized) [win deminiaturize:nil];
@@ -235,12 +277,14 @@ bool bloodmd_mac_alert(uint64_t host, uint64_t token, bool critical, const uint8
 // `ui` registers a font by family name or by file, and neither reaches SF Pro's italics: the names
 // are private, and it takes a file's first instance, which is Ultralight. `ui` turns a path into
 // fonts through this one CoreText call, so this definition, which the linker prefers over
-// CoreText's, answers two made-up paths and passes every other URL on.
+// CoreText's, answers the made-up paths in mac.blood and passes every other URL on.
 CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef url) {
     NSString *path = ((__bridge NSURL *)url).path;
     if ([path hasPrefix:@"/bloodmd/system-"]) {
-        bool bold = [path hasSuffix:@"bold-italic"];
-        NSFont *font = [NSFont systemFontOfSize:16 weight:bold ? NSFontWeightBold : NSFontWeightRegular];
+        NSFontWeight weight = [path hasSuffix:@"semibold-italic"] ? NSFontWeightSemibold
+            : [path hasSuffix:@"bold-italic"]                   ? NSFontWeightBold
+                                                                : NSFontWeightRegular;
+        NSFont *font = [NSFont systemFontOfSize:16 weight:weight];
         NSFontDescriptor *d = [font.fontDescriptor
             fontDescriptorWithSymbolicTraits:font.fontDescriptor.symbolicTraits | NSFontDescriptorTraitItalic];
         return (CFArrayRef)CFBridgingRetain(@[ d ]);

@@ -59,7 +59,8 @@ test "runs keep their own size and split at a wrap" {
 test "a selection across a wrap covers both rows" {
     provide { Measure.Fixed } {
         let l = lay_line("one two three", [FaceRun { len: 13, face: TEN }], 70.0, 20.0)
-        assert l.cover(4, 10) == [(0, 40.0, 40.0), (1, 0.0, 20.0)]
+        assert l.band(4, 10, 70.0, 0.0) == [(0, 40.0, 30.0), (1, 0.0, 20.0)]
+        assert l.band(4, 8, 70.0, 6.0) == [(0, 40.0, 46.0)]
     }
 }
 

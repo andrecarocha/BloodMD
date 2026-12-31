@@ -12,6 +12,9 @@ pub struct Recovery {
     incomplete: bool
 }
 
+/// Nothing was left behind.
+pub fn Recovery.none() -> Recovery { Recovery { recovered: [], skipped: 0, incomplete: false } }
+
 /// A snapshot found at launch, to reopen as a document with unsaved changes. `path`,
 /// `recovered_from` and `stamp` are what its next `Draft` needs.
 pub struct Recovered {
@@ -52,7 +55,7 @@ pub fn RecoveryStore.recover(store: RecoveryStore) -> Recovery needs { std.sys.F
     let error: i32 = 0
     let dir = Sys.open_dir(store.dir, mut error)
     if dir == 0 {
-        if error == std.os.ENOENT { return Recovery { recovered: [], skipped: 0, incomplete: false } }
+        if error == std.os.ENOENT { return Recovery.none() }
         fail Failed { message: describe(error) }
     }
     {

@@ -1,0 +1,407 @@
+/// Drives a window the way the event loop does: an event, then a layout. `Measure.Fixed` makes every
+/// character as wide as its font size, so column `n` of the body text starts 16 × n points in.
+namespace bloodmd
+
+priv fn window(text: str) -> Win needs { Measure } {
+    let w = Win.new(1, core.Document.from_text(text), File {})
+    w.key = true
+    w.sync_keyboard(0)
+    w.layout()
+    w
+}
+
+/// The point in the middle of row `row`, just right of column `col`.
+priv fn at(row: u64, col: u64) -> (f32, f32) {
+    (SIDEBAR_W + 74.0 + col.to_f32() * 16.0 + 2.0, TITLEBAR_H + PAD_TOP + (row.to_f32() + 0.5) * DEFAULT_LINE)
+}
+
+priv fn click(mut w: Win, row: u64, col: u64, clicks: u32 = 1, shift: bool = false) needs { Measure } {
+    let (x, y) = at(row, col)
+    w.mouse_down(x, y, clicks, shift, 0)
+    w.editor.mouse_up()
+    w.layout()
+}
+
+priv fn press(mut w: Win, k: ui.KeyIn, m: ui.Mods = ui.Mods {}) needs { Measure } {
+    w.key(k, m, 0)
+    w.layout()
+}
+
+priv fn write(mut w: Win, text: str) needs { Measure } {
+    w.text(text, 0)
+    w.layout()
+}
+
+priv fn run(mut w: Win, c: Command) -> Option<Ask> needs { Measure } {
+    let ask = w.command(c, 0)
+    w.layout()
+    ask
+}
+
+priv fn text_of(w: Win) -> str { w.editor.doc.text() }
+priv fn head(w: Win) -> u64 { w.editor.doc.selection().head }
+priv fn selected(w: Win) -> str { w.editor.doc.selected_text() }
+
+test "a click puts the caret where it landed" {
+    provide { Measure.Fixed } {
+        let w = window("one two\nthree")
+        click(mut w, 1, 3)
+        assert head(w) == 11
+        write(mut w, "!")
+        assert text_of(w) == "one two\nthr!ee"
+        // Past the end of a line, and below the last one.
+        click(mut w, 0, 30)
+        assert head(w) == 7
+        click(mut w, 9, 0)
+        assert head(w) == 14
+    }
+}
+
+test "double and triple clicks select a word and a line" {
+    provide { Measure.Fixed } {
+        let w = window("one two\nthree")
+        click(mut w, 0, 5)
+        click(mut w, 0, 5, 2)
+        assert selected(w) == "two"
+        click(mut w, 0, 5, 3)
+        assert selected(w) == "one two\n"
+    }
+}
+
+test "dragging and shift-clicking extend the selection" {
+    provide { Measure.Fixed } {
+        let w = window("one two\nthree")
+        let (x, y) = at(0, 4)
+        w.mouse_down(x, y, 1, false, 0)
+        let (x, y) = at(1, 2)
+        w.mouse_move(x, y, 0)
+        w.layout()
+        assert selected(w) == "two\nth"
+        w.editor.mouse_up()
+        w.mouse_move(x + 32.0, y, 0)
+        assert selected(w) == "two\nth"
+        click(mut w, 0, 7, 1, true)
+        assert selected(w) == "two"
+    }
+}
+
+test "clicks on the bars leave the caret alone" {
+    provide { Measure.Fixed } {
+        let w = window("one two")
+        click(mut w, 0, 3)
+        w.mouse_down(500.0, 10.0, 1, false, 0)
+        w.mouse_down(500.0, 775.0, 1, false, 0)
+        w.mouse_down(100.0, 300.0, 1, false, 0)
+        assert head(w) == 3
+    }
+}
+
+test "up and down follow the drawn rows and remember the column" {
+    provide { Measure.Fixed } {
+        // 45 characters fit on a row.
+        let w = window("${"abcd ".repeat(18)}\nab\nabcdefgh")
+        click(mut w, 0, 7)
+        press(mut w, .Down)
+        assert head(w) == 45 + 7
+        press(mut w, .Down)
+        assert w.editor.doc.cursor_position() == (1, 2)
+        press(mut w, .Down)
+        assert w.editor.doc.cursor_position() == (2, 7)
+        press(mut w, .Down)
+        assert head(w) == text_of(w).len()
+        press(mut w, .Up, ui.Mods { cmd: true })
+        assert head(w) == 0
+    }
+}
+
+test "moving the caret off screen scrolls to it, and up and down still work there" {
+    provide { Measure.Fixed } {
+        let w = window("line\n".repeat(500))
+        press(mut w, .Down, ui.Mods { cmd: true })
+        assert head(w) == 2500
+        assert w.editor.caret(2500) is .Some(_)
+        w.wheel(600.0, 400.0, -100000.0)
+        w.layout()
+        assert w.editor.caret(2500) is .None
+        press(mut w, .Up)
+        assert w.editor.doc.cursor_position() == (499, 0)
+        assert w.editor.caret(head(w)) is .Some(_)
+    }
+}
+
+test "scrolling stops at both ends" {
+    provide { Measure.Fixed } {
+        let w = window("line\n".repeat(500))
+        w.wheel(600.0, 400.0, -50.0)
+        w.layout()
+        assert w.editor.frame.first == 0 && w.editor.frame.lines[0].y == PAD_TOP
+        w.wheel(600.0, 400.0, 1000000.0)
+        w.layout()
+        let last = w.editor.frame.lines[w.editor.frame.lines.len() - 1]
+        assert last.range.end == 2500
+        assert last.y > 200.0 && last.y < w.editor_box().h / 2.0 + 1.0
+    }
+}
+
+test "only the lines on screen are laid out" {
+    provide { Measure.Fixed } {
+        let w = window("line\n".repeat(100000))
+        assert w.editor.frame.lines.len() < 40
+    }
+}
+
+test "find counts, steps, wraps and gives the keyboard back" {
+    provide { Measure.Fixed } {
+        let w = window("cat Cat dog\ncat")
+        let _ = run(mut w, .Find)
+        assert w.find.focused && !w.editor.has_keyboard
+        write(mut w, "cat")
+        assert w.editor.find_label() == "1 of 3"
+        assert text_of(w) == "cat Cat dog\ncat"
+        press(mut w, .Enter)
+        assert w.editor.find_label() == "2 of 3" && selected(w) == "Cat"
+        press(mut w, .Enter, ui.Mods { shift: true })
+        press(mut w, .Enter, ui.Mods { shift: true })
+        assert w.editor.find_label() == "3 of 3"
+        press(mut w, .Backspace)
+        write(mut w, "x")
+        assert w.editor.find_count() == 0
+        press(mut w, .Escape)
+        assert !w.find.open && w.editor.has_keyboard
+        // ⌘F offers the last query, selected.
+        let _ = run(mut w, .Find)
+        assert w.find.query == "cax" && w.find.all_selected
+        write(mut w, "dog")
+        assert w.find.query == "dog" && selected(w) == "dog"
+    }
+}
+
+test "undo belongs to the document, never to the find field" {
+    provide { Measure.Fixed } {
+        let w = window("")
+        write(mut w, "hello")
+        let _ = run(mut w, .Find)
+        write(mut w, "h")
+        let _ = run(mut w, .Undo)
+        assert text_of(w) == "hello"
+        press(mut w, .Escape)
+        let _ = run(mut w, .Undo)
+        assert text_of(w) == ""
+        let _ = run(mut w, .Redo)
+        assert text_of(w) == "hello"
+    }
+}
+
+test "an input method composes in place" {
+    provide { Measure.Fixed } {
+        let w = window("ab")
+        press(mut w, .Right)
+        w.compose("に", 3, 0)
+        w.compose("にほ", 6, 0)
+        assert text_of(w) == "aにほb"
+        write(mut w, "日本")
+        assert text_of(w) == "a日本b" && head(w) == 7
+        // Escape cancels a composition.
+        w.compose("x", 1, 0)
+        w.compose("", 0, 0)
+        assert text_of(w) == "a日本b"
+    }
+}
+
+test "copy, cut and paste ask for the clipboard" {
+    provide { Measure.Fixed } {
+        let w = window("one two")
+        assert run(mut w, .Copy) is .None
+        let _ = run(mut w, .SelectAll)
+        assert run(mut w, .Copy) == .Some(.Copy("one two"))
+        assert run(mut w, .Cut) == .Some(.Copy("one two"))
+        assert text_of(w) == ""
+        w.paste("a\r\nb", 0)
+        assert text_of(w) == "a\nb"
+    }
+}
+
+test "words are counted at once in a small document and by the counting thread in a large one" {
+    provide { Measure.Fixed } {
+        let w = window("one two")
+        w.count_words(0)
+        write(mut w, "x ")
+        w.count_words(0)
+        assert w.words is .Some(s) && s.words == 3
+        let w = window("word\n".repeat(60000))
+        w.count_words(0)
+        assert w.words is .None
+        let .Some(first) = w.take_uncounted(w.count_at) else { assert false; return }
+        // An edit while the first count runs waits for its own.
+        write(mut w, "x ")
+        w.count_words(1000)
+        let due = w.count_at
+        assert due > 1000 && w.take_uncounted(due) is .None && w.due() != due
+        w.take_count(Counted { win: 1, version: first.version, stats: core.stats(first.text) })
+        assert w.words is .Some(s) && s.words == 60000
+        // Moving the mouse lays the window out again but must not put the count off.
+        w.count_words(due - 1)
+        assert w.count_at == due
+        let .Some(second) = w.take_uncounted(due) else { assert false; return }
+        w.take_count(Counted { win: 1, version: second.version, stats: core.stats(second.text) })
+        assert w.words is .Some(s) && s.words == 60001
+    }
+}
+
+test "the caret blinks only in the window that has the keyboard" {
+    provide { Measure.Fixed } {
+        let w = window("one")
+        assert w.editor.caret_on && w.editor.blink_at == BLINK_NS
+        w.editor.blink(BLINK_NS)
+        assert !w.editor.caret_on
+        w.text("x", BLINK_NS + 1)
+        assert w.editor.caret_on
+        w.key = false
+        w.sync_keyboard(BLINK_NS)
+        assert w.editor.blink_at == 0
+    }
+}
+
+test "steady typing plans a snapshot every two seconds and saving cancels it" {
+    provide { Measure.Fixed } {
+        let w = window("")
+        w.plan_snapshot(100)
+        assert w.snapshot_at == 0
+        write(mut w, "a")
+        w.plan_snapshot(100)
+        write(mut w, "b")
+        w.plan_snapshot(SNAPSHOT_NS)
+        assert w.snapshot_at == 100 + SNAPSHOT_NS
+        assert !w.take_snapshot(SNAPSHOT_NS)
+        assert w.take_snapshot(100 + SNAPSHOT_NS)
+        // Nothing changed since, so nothing is planned.
+        w.plan_snapshot(SNAPSHOT_NS * 2)
+        assert w.snapshot_at == 0
+        write(mut w, "c")
+        w.plan_snapshot(SNAPSHOT_NS * 2)
+        w.editor.doc.mark_saved(w.editor.doc.version())
+        assert !w.take_snapshot(SNAPSHOT_NS * 4)
+    }
+}
+
+/// The drawn text of every visible line, tables as `a|b`, rules as `---`, hidden lines left out.
+priv fn drawn(w: Win) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in w.editor.frame.lines {
+        match l.body {
+            .Text { shaped, .. } => out.push(shaped.text.clone())
+            .Rule => out.push("---")
+            .Collapsed => {}
+            .Grid(g) => {
+                let row = ""
+                for c in g.cells { row = if row.is_empty() { c.shaped.text.clone() } else { "$row|${c.shaped.text}" } }
+                out.push(row)
+            }
+        }
+    }
+    out
+}
+
+priv fn formatted(text: str) -> Win needs { Measure } {
+    let w = window(text)
+    w.set_mode(.Formatted, 0)
+    w.layout()
+    w
+}
+
+test "Formatted hides markup except in the block being edited" {
+    provide { Measure.Fixed } {
+        let w = formatted("# Title\n\nsome *soft* words\n\nlast")
+        assert drawn(w) == ["# Title", "", "some soft words", "", "last"]
+        press(mut w, .Down)
+        press(mut w, .Down)
+        assert drawn(w) == ["Title", "", "some *soft* words", "", "last"]
+        w.set_mode(.Source, 0)
+        w.layout()
+        assert drawn(w) == ["# Title", "", "some *soft* words", "", "last"]
+    }
+}
+
+test "a click in Formatted lands on the same letter once the markup shows" {
+    provide { Measure.Fixed } {
+        let w = formatted("top\n\nsome *soft* words")
+        click(mut w, 2, 11)
+        assert text_of(w)[head(w)..] == "ords"
+        // The second press of a double click must not follow the text that moved under the pointer.
+        let w = formatted("top\n\nsome *soft* words")
+        click(mut w, 2, 11)
+        click(mut w, 2, 11, 2)
+        assert selected(w) == "words"
+    }
+}
+
+test "a table draws as a grid and turns to source when the caret enters" {
+    provide { Measure.Fixed } {
+        let w = formatted("top\n\n| a | b |\n|---|---|\n| 1 | **2** |")
+        assert drawn(w) == ["top", "", "a|b", "1|2"]
+        press(mut w, .Down)
+        press(mut w, .Down)
+        assert drawn(w) == ["top", "", "| a | b |", "|---|---|", "| 1 | **2** |"]
+    }
+}
+
+test "clicking a task box toggles it, keeps the caret, and undoes" {
+    provide { Measure.Fixed } {
+        let w = formatted("top\n\n- [ ] milk\n- [x] eggs")
+        let box: Option<(f32, f32)> = .None
+        for l in w.editor.frame.lines {
+            if l.body is .Text { shaped, map: .Some(m), task: .Some(t) } {
+                if box is .None {
+                    let (x, _) = shaped.layout.caret(m.to_display(t.start))
+                    box = .Some((SIDEBAR_W + w.editor.frame.x + x + 3.0, TITLEBAR_H + l.y + l.height / 2.0))
+                }
+            }
+        }
+        let .Some((x, y)) = box else { assert false; return }
+        w.mouse_down(x, y, 1, false, 0)
+        w.editor.mouse_up()
+        w.layout()
+        assert text_of(w) == "top\n\n- [x] milk\n- [x] eggs"
+        assert head(w) == 0
+        let _ = run(mut w, .Undo)
+        assert text_of(w) == "top\n\n- [ ] milk\n- [x] eggs"
+    }
+}
+
+test "an outline row jumps to its heading and the outline follows edits" {
+    provide { Measure.Fixed } {
+        let w = window("# One\n\ntext\n\n## Two")
+        assert w.editor.structure.headings.len() == 2
+        w.mouse_down(60.0, TITLEBAR_H + OUTLINE_TOP + OUTLINE_ROW * 1.5, 1, false, 0)
+        w.layout()
+        assert head(w) == 13
+        press(mut w, .End)
+        write(mut w, "\n\n# Three")
+        assert w.editor.structure.headings.len() == 3
+    }
+}
+
+test "a frame that reuses the last one's lines matches a fresh one" {
+    provide { Measure.Fixed } {
+        let w = formatted("# One\n\nsame *soft* line\n\nsame *soft* line\n\n| a | a |\n|---|---|\n| a | **a** |\n\nlast")
+        let steps: Vec<ui.KeyIn> = [.Down, .Down, .Down, .Down, .Down, .Down, .Up, .Right, .End]
+        for i in 0..steps.len() {
+            press(mut w, steps[i])
+            if i % 2 == 0 { write(mut w, "x") }
+            let caret = head(w)
+            let fresh = formatted(text_of(w))
+            fresh.editor.doc.move_to(caret, false)
+            fresh.layout()
+            assert drawn(w) == drawn(fresh)
+            for at in 0..text_of(w).len() + 1 { assert w.editor.caret(at) == fresh.editor.caret(at) }
+        }
+        // A narrower window wraps the same text again.
+        w.w = 520.0
+        w.layout()
+        let fresh = formatted(text_of(w))
+        fresh.editor.doc.move_to(head(w), false)
+        fresh.w = 520.0
+        fresh.layout()
+        for at in 0..text_of(w).len() + 1 { assert w.editor.caret(at) == fresh.editor.caret(at) }
+    }
+}

@@ -9,7 +9,8 @@ pub enum Event {
     Open(str)
     /// The system switched between light and dark.
     Appearance
-    /// The alert shown with `token` was answered with the button at `button`.
+    /// The alert shown with `token` was answered with the button at `button`, or ended without an
+    /// answer if there is no such button.
     Answer { token: u64, button: u64 }
     /// The Dock icon was clicked with no window open.
     Reopen
@@ -21,12 +22,20 @@ pub extern service Sys {
     fn set_menus(spec: [u8]) = "bloodmd_mac_set_menus"
     fn disable(ids: [u64]) = "bloodmd_mac_disable"
     fn is_dark() -> bool = "bloodmd_mac_is_dark"
+    fn bring_front(host: u64) = "bloodmd_mac_bring_front"
     fn set_document(host: u64, edited: bool, path: [u8]) = "bloodmd_mac_set_document"
     fn alert(host: u64, token: u64, critical: bool, title: [u8], detail: [u8], buttons: [u8]) -> bool = "bloodmd_mac_alert"
 }
 
+/// The one call that other threads may make: it only writes a byte to a pipe.
+pub shareable extern service Wake {
+    /// Makes the pipe `Sys.start` returned readable.
+    fn wake() = "bloodmd_mac_wake"
+}
+
 /// Font specs for `Runner.font` that load the system font's italics.
 pub const ITALIC: str = "/bloodmd/system-italic"
+pub const SEMIBOLD_ITALIC: str = "/bloodmd/system-semibold-italic"
 pub const BOLD_ITALIC: str = "/bloodmd/system-bold-italic"
 
 /// The longest path macOS accepts, with room for the terminator.

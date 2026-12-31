@@ -44,12 +44,21 @@ pub struct Piece {
 pub struct LineLayout {
     pub rows: Vec<Row>
     pub pieces: Vec<Piece>
+    /// The face of each run, for `Piece.run`.
+    pub faces: Vec<Face>
     pub row_height: f32
     xs: Vec<f32>
     ends: Vec<f32>
 }
 
 pub fn LineLayout.height(l: LineLayout) -> f32 { l.row_height * l.rows.len().to_f32() }
+
+/// The width of the widest row.
+pub fn LineLayout.width(l: LineLayout) -> f32 {
+    let w: f32 = 0.0
+    for e in l.ends { w = std.num.max<f32>(w, e) }
+    w
+}
 
 /// Whether text may wrap on both sides of this character without a space.
 priv fn is_ideograph(c: u32) -> bool {
@@ -133,7 +142,7 @@ pub fn lay_line(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> Li
         }
     }
     xs[n] = ends[rows.len() - 1]
-    LineLayout { rows, pieces, row_height, xs, ends }
+    LineLayout { rows, pieces, faces: [r.face for r in runs], row_height, xs, ends }
 }
 
 /// The row holding a caret at `byte`. At a wrap the caret belongs to the start of the next row.
@@ -175,18 +184,28 @@ pub fn LineLayout.hit(l: LineLayout, x: f32, y: f32) -> u64 {
     if r + 1 == l.rows.len() && (x - l.ends[r]).abs() < best_d { row.end } else { best }
 }
 
-/// Selection or highlight rectangles `(row, x, w)` covering display bytes `[from, to)`.
-pub fn LineLayout.cover(l: LineLayout, from: u64, to: u64) -> Vec<(u64, f32, f32)> {
+/// Whether a point at `x` on the row at `y` is past the row's last glyph.
+pub fn LineLayout.is_past_end(l: LineLayout, x: f32, y: f32) -> bool {
+    let r = std.num.min((std.num.max<f32>(y, 0.0) / l.row_height).to_u64(), l.rows.len() - 1)
+    x > l.ends[r]
+}
+
+/// Highlight strips `(row, x, w)` from display byte `from` to `to`. Every row but the last runs to
+/// `wrap`, as text views draw it. `tail` widens the last to show the highlight goes on below.
+pub fn LineLayout.band(l: LineLayout, from: u64, to: u64, wrap: f32, tail: f32) -> Vec<(u64, f32, f32)> {
+    let first = l.row_of(from)
+    let last = l.row_of(to)
+    // An end at a wrap belongs to the row above it, unlike a caret there.
+    let at_wrap = last > first && l.rows[last].start == to
+    if at_wrap { last -= 1 }
     let out: Vec<(u64, f32, f32)> = []
-    for r in 0..l.rows.len() {
-        let row = l.rows[r]
-        let a = std.num.max(from, row.start)
-        let b = std.num.min(to, row.end)
-        if a < b {
-            let x0 = l.xs[a]
-            let x1 = if b == row.end { l.ends[r] } else { l.xs[b] }
-            out.push((r, std.num.min<f32>(x0, x1), (x1 - x0).abs()))
-        }
+    for r in first..last + 1 {
+        let x0 = if r == first { l.xs[from] } else { 0.0 }
+        let x1 = if r < last { wrap } else if at_wrap { l.ends[r] } else { l.xs[to] }
+        // Right-to-left text runs the other way.
+        let left = std.num.min<f32>(x0, x1)
+        let w = (x1 - x0).abs() + if r == last { tail } else { 0.0 }
+        if w > 0.0 { out.push((r, left, w)) }
     }
     out
 }

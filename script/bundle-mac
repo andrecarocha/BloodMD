@@ -48,6 +48,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <string>$version</string>
   <key>CFBundleVersion</key>
   <string>$version</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>A native Markdown editor for macOS.</string>
   <key>CFBundleIconFile</key>
   <string>BloodMD</string>
   <key>LSMinimumSystemVersion</key>

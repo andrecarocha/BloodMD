@@ -1,0 +1,437 @@
+/// One document window: its editor, its chrome and what each command and event does to them.
+/// Work that needs AppKit or the disk comes back as an `Ask` for `main` to carry out.
+namespace bloodmd
+
+pub const TITLEBAR_H: f32 = 38.0
+pub const FIND_H: f32 = 36.0
+pub const STATUS_H: f32 = 26.0
+pub const SIDEBAR_W: f32 = 232.0
+pub const OUTLINE_TOP: f32 = 38.5
+pub const OUTLINE_ROW: f32 = 27.0
+/// Documents up to this size are counted on every edit; larger ones on another thread once typing pauses.
+priv const COUNT_NOW_LIMIT: u64 = 256 * 1024
+priv const COUNT_PAUSE_NS: u64 = 150_000_000
+/// How long an unsaved edit can go without a recovery snapshot.
+pub const SNAPSHOT_NS: u64 = 2_000_000_000
+
+/// Something in the window that the pointer can be over.
+@derive(Copy, Eq, Show)
+pub enum Spot { None, Text, Heading(u64), Source, Formatted, FindField, FindPrevious, FindNext, FindDone }
+
+/// Work only `main` can do.
+@derive(Eq)
+pub enum Ask {
+    None
+    Copy(str)
+    Paste
+    Save
+    SaveAs
+    Close
+    /// Write a recovery snapshot.
+    Snapshot
+    /// Count the words of a large document.
+    Count
+    /// Open the file at this path.
+    Open(str)
+    /// An alert's token, and the button that answered it.
+    Answer(u64, u64)
+    /// A command that needs no window.
+    App(Command)
+}
+
+pub struct Win {
+    pub id: u64
+    pub host: u64 = 0
+    pub editor: Editor
+    pub file: File
+    pub find: FindBar = FindBar {}
+    pub outline: bool = true
+    pub outline_scroll: f32 = 0.0
+    pub w: f32 = 1100.0
+    pub h: f32 = 780.0
+    /// The window is key.
+    pub key: bool = false
+    pub hover: Spot = .None
+    /// Widths of the two segments of the view switch, and of the find query and count.
+    pub source_w: f32 = 0.0
+    pub formatted_w: f32 = 0.0
+    pub query_w: f32 = 0.0
+    pub count_w: f32 = 0.0
+    pub words: Option<core.Stats> = .None
+    counted: Option<u64> = .None
+    /// The version `count_at` was set for.
+    count_of: Option<u64> = .None
+    /// The counting thread has this document. It counts one version at a time.
+    counting: bool = false
+    /// When to have a large document's words counted, or 0.
+    pub count_at: u64 = 0
+    /// When to write the next snapshot, or 0.
+    pub snapshot_at: u64 = 0
+    /// The version the last snapshot was asked for at.
+    snapshot_of: u64 = 0
+    /// The question this window is asking.
+    pub prompt: Option<Prompt> = .None
+}
+
+pub fn Win.new(id: u64, move doc: core.Document, move file: File) -> Win {
+    let w = Win { id, editor: Editor.new(move doc), file }
+    w.count_words(0)
+    w
+}
+
+// Geometry
+
+pub fn Win.top(w: Win) -> f32 { TITLEBAR_H + if w.find.open { FIND_H } else { 0.0 } }
+
+pub fn Win.editor_box(w: Win) -> ui.Rect {
+    let x = if w.outline { SIDEBAR_W } else { 0.0 }
+    ui.Rect.new(x, w.top(), std.num.max<f32>(w.w - x, 0.0), std.num.max<f32>(w.h - w.top() - STATUS_H, 0.0))
+}
+
+pub fn Win.switch_box(w: Win) -> ui.Rect {
+    let width = w.source_w + w.formatted_w + 40.0 + 6.0
+    ui.Rect.new(w.w - 12.0 - width, (TITLEBAR_H - 24.0) / 2.0, width, 24.0)
+}
+
+pub fn Win.segment_box(w: Win, mode: Mode) -> ui.Rect {
+    let b = w.switch_box()
+    match mode {
+        .Source => ui.Rect.new(b.x + 2.0, b.y + 2.0, w.source_w + 20.0, 20.0)
+        .Formatted => ui.Rect.new(b.x + 4.0 + w.source_w + 20.0, b.y + 2.0, w.formatted_w + 20.0, 20.0)
+    }
+}
+
+pub fn Win.field_box(w: Win) -> ui.Rect {
+    let width = std.num.clamp<f32>(w.w - 12.0 - 58.0 - 8.0 - 56.0 - 28.0, 140.0, 440.0)
+    ui.Rect.new(12.0, TITLEBAR_H + 6.0, width, 24.0)
+}
+
+pub fn Win.step_box(w: Win, back: bool) -> ui.Rect {
+    let f = w.field_box()
+    ui.Rect.new(f.x + f.w + 2.0 + if back { 0.0 } else { 28.0 }, TITLEBAR_H + 8.0, 26.0, 20.0)
+}
+
+pub fn Win.done_box(w: Win) -> ui.Rect { ui.Rect.new(w.w - 28.0 - 56.0, TITLEBAR_H + 7.0, 56.0, 22.0) }
+
+priv fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+pub fn Win.spot_at(w: Win, x: f32, y: f32) -> Spot {
+    if y < TITLEBAR_H {
+        return if inside(w.segment_box(.Source), x, y) { .Source } else if inside(w.segment_box(.Formatted), x, y) { .Formatted } else { .None }
+    }
+    if y < w.top() {
+        let can_step = w.editor.find_count() > 0
+        return if inside(w.field_box(), x, y) { .FindField }
+            else if can_step && inside(w.step_box(true), x, y) { .FindPrevious }
+            else if can_step && inside(w.step_box(false), x, y) { .FindNext }
+            else if inside(w.done_box(), x, y) { .FindDone }
+            else { .None }
+    }
+    if y >= w.h - STATUS_H { return .None }
+    if w.outline && x < SIDEBAR_W {
+        let row = (y - w.top() - OUTLINE_TOP + w.outline_scroll) / OUTLINE_ROW
+        return if y >= w.top() + OUTLINE_TOP && row >= 0.0 && row.to_u64() < w.editor.structure.headings.len() { .Heading(row.to_u64()) } else { .None }
+    }
+    .Text
+}
+
+// Layout
+
+/// Measures the chrome's text and lays out the visible lines.
+pub fn Win.layout(mut w: Win) needs { Measure } {
+    if w.source_w == 0.0 {
+        w.source_w = width_of("Source", 12.0)
+        w.formatted_w = width_of("Formatted", 12.0)
+    }
+    if w.find.open {
+        w.query_w = width_of(w.find.query, 13.0)
+        w.count_w = width_of(w.editor.find_label(), 12.0)
+    }
+    let shown = std.num.max<f32>(w.h - w.top() - STATUS_H - OUTLINE_TOP, 0.0)
+    let all = w.editor.structure.headings.len().to_f32() * OUTLINE_ROW
+    w.outline_scroll = std.num.clamp<f32>(w.outline_scroll, 0.0, std.num.max<f32>(all - shown, 0.0))
+    let b = w.editor_box()
+    w.editor.layout(b.w, b.h)
+}
+
+priv fn width_of(text: str, size: f32) -> f32 needs { Measure } {
+    if text.is_empty() { return 0.0 }
+    let out: Vec<f32> = []
+    Measure.offsets(std.bytes.of_str(text), Face { slot: ui.FACE_REGULAR, size }, [text.len()], mut out)
+    if out.is_empty() { 0.0 } else { out[0] }
+}
+
+/// Where the caret an input method follows stands, in the window.
+pub fn Win.ime_box(w: Win) -> ui.Rect {
+    if w.find.focused {
+        let f = w.field_box()
+        return ui.Rect.new(f.x + 8.0 + std.num.min<f32>(w.query_w, f.w - 16.0), f.y + 4.0, 1.0, 16.0)
+    }
+    let b = w.editor_box()
+    match w.editor.caret(w.editor.doc.selection().head) {
+        .Some((x, y, h)) => ui.Rect.new(b.x + x, b.y + y, 1.0, h)
+        .None => ui.Rect.new(b.x, b.y, 1.0, BODY_SIZE)
+    }
+}
+
+// Word count
+
+/// Counts words if the text changed. A large document only plans it, at once when it opens and then
+/// after each pause in typing.
+pub fn Win.count_words(mut w: Win, now: u64) {
+    let version = w.editor.doc.version()
+    if w.counted == .Some(version) { return }
+    if w.editor.doc.buffer().len() < COUNT_NOW_LIMIT {
+        w.words = .Some(core.stats(w.editor.doc.text()))
+        w.counted = .Some(version)
+        w.count_at = 0
+    } else if w.count_of != .Some(version) {
+        w.count_of = .Some(version)
+        w.count_at = now + if w.words is .None { 1 } else { COUNT_PAUSE_NS }
+    }
+}
+
+/// The text to count if that is due and none is being counted.
+pub fn Win.take_uncounted(mut w: Win, now: u64) -> Option<Uncounted> {
+    if w.count_at == 0 || now < w.count_at || w.counting { return .None }
+    w.count_at = 0
+    w.counting = true
+    .Some(Uncounted { win: w.id, version: w.editor.doc.version(), text: w.editor.doc.text() })
+}
+
+/// Shows a finished count unless the one on screen is newer.
+pub fn Win.take_count(mut w: Win, c: Counted) {
+    w.counting = false
+    if w.counted is .Some(v) { if v >= c.version { return } }
+    w.words = .Some(c.stats)
+    w.counted = .Some(c.version)
+}
+
+// Recovery
+
+/// Plans a snapshot `SNAPSHOT_NS` after an unsaved edit. Later edits don't move it, so steady typing
+/// is still written that often.
+pub fn Win.plan_snapshot(mut w: Win, now: u64) {
+    let doc = w.editor.doc
+    if w.snapshot_at == 0 && doc.is_dirty() && doc.version() != w.snapshot_of { w.snapshot_at = now + SNAPSHOT_NS }
+}
+
+/// Whether the planned snapshot is due. If so, the caller writes it.
+pub fn Win.take_snapshot(mut w: Win, now: u64) -> bool {
+    if w.snapshot_at == 0 || now < w.snapshot_at { return false }
+    w.snapshot_at = 0
+    w.snapshot_of = w.editor.doc.version()
+    w.editor.doc.is_dirty()
+}
+
+pub fn Win.snapshot(w: Win) -> Snapshot {
+    let doc = w.editor.doc
+    Snapshot { win: w.id, version: doc.version(), text: doc.text(), path: w.file.path.clone(), recovered_from: w.file.recovered_from.clone(), stamp: w.file.stamp }
+}
+
+/// The next time this window needs a tick, or 0.
+pub fn Win.due(w: Win) -> u64 {
+    let due: u64 = 0
+    for at in [if w.counting { 0 } else { w.count_at }, w.editor.blink_at, w.snapshot_at] { if at != 0 && (due == 0 || at < due) { due = at } }
+    due
+}
+
+// Commands
+
+pub fn Win.sync_keyboard(mut w: Win, now: u64) { w.editor.set_keyboard(w.key && !w.find.focused, now) }
+
+pub fn Win.set_mode(mut w: Win, mode: Mode, now: u64) {
+    w.editor.set_mode(mode)
+    w.find.focused = false
+    w.sync_keyboard(now)
+}
+
+priv fn Win.close_find(mut w: Win, now: u64) {
+    w.find.open = false
+    w.find.focused = false
+    w.editor.end_find()
+    w.sync_keyboard(now)
+}
+
+/// ⌘G and ⇧⌘G. With the bar closed they reopen it on the last query; with no query they focus it.
+priv fn Win.step(mut w: Win, step: FindStep, now: u64) {
+    let empty = w.find.query.is_empty()
+    if !w.find.open || empty {
+        w.find.show(empty)
+        w.editor.find(w.find.committed(), .None, now)
+        w.sync_keyboard(now)
+    }
+    if !empty { w.editor.find_step(step, now) }
+}
+
+priv fn Win.query_changed(mut w: Win, now: u64) { w.editor.find(w.find.committed(), .Some(.FromSelection), now) }
+
+/// Runs a command that belongs to a window. Returns what `main` must do for it.
+pub fn Win.command(mut w: Win, c: Command, now: u64) -> Option<Ask> {
+    if w.find.focused {
+        match c {
+            .Paste => return .Some(.Paste)
+            .Copy => return if w.find.all_selected { .Some(.Copy(w.find.query.clone())) } else { .None }
+            .SelectAll => { w.find.all_selected = !w.find.query.is_empty(); return .None }
+            .Cut | .Undo | .Redo | .Bold | .Italic | .Code | .Strikethrough | .Link
+                | .Heading1 | .Heading2 | .Heading3 | .Paragraph => return .None
+            _ => {}
+        }
+    }
+    match c {
+        .Save => return .Some(.Save)
+        .SaveAs => return .Some(.SaveAs)
+        .CloseWindow => return .Some(.Close)
+        .Paste => return .Some(.Paste)
+        .Copy => return if w.editor.doc.selection().is_empty() { .None } else { .Some(.Copy(w.editor.doc.selected_text())) }
+        .Cut => {
+            if w.editor.doc.selection().is_empty() { return .None }
+            let text = w.editor.doc.selected_text()
+            w.editor.apply(now) { mut d => d.backspace(now) }
+            return .Some(.Copy(text))
+        }
+        .Undo => w.editor.apply(now) { mut d => let _ = d.undo() }
+        .Redo => w.editor.apply(now) { mut d => let _ = d.redo() }
+        .SelectAll => w.editor.apply(now) { mut d => d.select_all() }
+        .Bold => w.editor.apply(now) { mut d => d.toggle_wrap("**", now) }
+        .Italic => w.editor.apply(now) { mut d => d.toggle_wrap("_", now) }
+        .Code => w.editor.apply(now) { mut d => d.toggle_wrap("`", now) }
+        .Strikethrough => w.editor.apply(now) { mut d => d.toggle_wrap("~~", now) }
+        .Link => w.editor.apply(now) { mut d => d.insert_link(now) }
+        .Heading1 => w.editor.apply(now) { mut d => d.set_heading(1, now) }
+        .Heading2 => w.editor.apply(now) { mut d => d.set_heading(2, now) }
+        .Heading3 => w.editor.apply(now) { mut d => d.set_heading(3, now) }
+        .Paragraph => w.editor.apply(now) { mut d => d.set_heading(0, now) }
+        .Find => {
+            w.find.show(true)
+            w.editor.find(w.find.committed(), .None, now)
+            w.sync_keyboard(now)
+        }
+        .FindNext => w.step(.Next, now)
+        .FindPrevious => w.step(.Previous, now)
+        .ToggleOutline => w.outline = !w.outline
+        .ToggleView => w.set_mode(if w.editor.mode is .Source { .Formatted } else { .Source }, now)
+        .New | .Open | .Quit | .Help => {}
+    }
+    .None
+}
+
+pub fn Win.paste(mut w: Win, text: str, now: u64) {
+    if w.find.focused {
+        w.find.insert(text, false)
+        w.query_changed(now)
+    } else {
+        w.editor.apply(now) { mut d => d.insert(text.replace("\r\n", "\n"), now) }
+    }
+}
+
+// Events
+
+pub fn Win.text(mut w: Win, text: str, now: u64) {
+    if w.find.focused {
+        w.find.insert(text, false)
+        w.query_changed(now)
+    } else {
+        w.editor.type_text(text, now)
+    }
+}
+
+pub fn Win.compose(mut w: Win, text: str, caret: u64, now: u64) {
+    if w.find.focused {
+        if text.is_empty() && w.find.marked is .None { return }
+        w.find.insert(text, true)
+        w.query_changed(now)
+    } else {
+        w.editor.compose(text, caret, now)
+    }
+}
+
+pub fn Win.key(mut w: Win, k: ui.KeyIn, m: ui.Mods, now: u64) {
+    if w.find.focused {
+        match k {
+            .Space => w.text(" ", now)
+            .Enter => w.step(if m.shift { .Previous } else { .Next }, now)
+            .Escape => w.close_find(now)
+            .Backspace => { w.find.backspace(); w.query_changed(now) }
+            _ => {}
+        }
+        return
+    }
+    let s = m.shift
+    match k {
+        .Space => w.editor.type_text(" ", now)
+        .Enter => w.editor.apply(now) { mut d => d.newline(now) }
+        .Tab => if s { w.editor.apply(now) { mut d => d.indent(true, now) } } else { w.editor.apply(now) { mut d => d.tab(now) } }
+        .Backspace => {
+            if m.cmd { w.editor.apply(now) { mut d => d.delete_to_line_start(now) } }
+            else if m.opt { w.editor.apply(now) { mut d => d.delete_word_left(now) } }
+            else { w.editor.apply(now) { mut d => d.backspace(now) } }
+        }
+        .Delete => w.editor.apply(now) { mut d => d.delete(now) }
+        .Left => {
+            if m.cmd { w.editor.apply(now) { mut d => d.move_line_start(s) } }
+            else if m.opt { w.editor.apply(now) { mut d => d.move_word_left(s) } }
+            else { w.editor.apply(now) { mut d => d.move_left(s) } }
+        }
+        .Right => {
+            if m.cmd { w.editor.apply(now) { mut d => d.move_line_end(s) } }
+            else if m.opt { w.editor.apply(now) { mut d => d.move_word_right(s) } }
+            else { w.editor.apply(now) { mut d => d.move_right(s) } }
+        }
+        .Up => if m.cmd { w.editor.apply(now) { mut d => d.move_doc_start(s) } } else { w.editor.move_vertically(false, s, now) }
+        .Down => if m.cmd { w.editor.apply(now) { mut d => d.move_doc_end(s) } } else { w.editor.move_vertically(true, s, now) }
+        .Home => w.editor.apply(now) { mut d => d.move_line_start(s) }
+        .End => w.editor.apply(now) { mut d => d.move_line_end(s) }
+        .Char { ch } => if m.ctrl && !m.cmd && !m.opt {
+            // The Emacs keys every Mac text view answers to.
+            match ch {
+                'a' => w.editor.apply(now) { mut d => d.move_line_start(s) }
+                'e' => w.editor.apply(now) { mut d => d.move_line_end(s) }
+                'b' => w.editor.apply(now) { mut d => d.move_left(s) }
+                'f' => w.editor.apply(now) { mut d => d.move_right(s) }
+                'd' => w.editor.apply(now) { mut d => d.delete(now) }
+                'p' => w.editor.move_vertically(false, s, now)
+                'n' => w.editor.move_vertically(true, s, now)
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn Win.mouse_down(mut w: Win, x: f32, y: f32, clicks: u32, shift: bool, now: u64) {
+    match w.spot_at(x, y) {
+        .Text => {
+            w.find.focused = false
+            w.sync_keyboard(now)
+            let b = w.editor_box()
+            w.editor.mouse_down(x - b.x, y - b.y, clicks, shift, now)
+        }
+        .Heading(ix) => {
+            w.find.focused = false
+            w.editor.jump_to(w.editor.structure.headings[ix].offset, now)
+            w.sync_keyboard(now)
+        }
+        .Source => w.set_mode(.Source, now)
+        .Formatted => w.set_mode(.Formatted, now)
+        .FindField => {
+            w.find.focused = true
+            w.find.all_selected = false
+            w.sync_keyboard(now)
+        }
+        .FindPrevious => w.step(.Previous, now)
+        .FindNext => w.step(.Next, now)
+        .FindDone => w.close_find(now)
+        .None => {}
+    }
+}
+
+pub fn Win.mouse_move(mut w: Win, x: f32, y: f32, now: u64) {
+    let b = w.editor_box()
+    w.editor.mouse_drag(x - b.x, y - b.y, now)
+    w.hover = w.spot_at(x, y)
+}
+
+pub fn Win.wheel(mut w: Win, x: f32, y: f32, dy: f32) {
+    if w.outline && x < SIDEBAR_W && y > w.top() { w.outline_scroll += dy } else { w.editor.scroll_by(dy) }
+}

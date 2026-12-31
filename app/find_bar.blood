@@ -1,0 +1,43 @@
+/// The find field: a query edited only at its end, like Tern's.
+namespace bloodmd
+
+pub struct FindBar {
+    pub open: bool = false
+    /// Keys go to the field instead of the editor.
+    pub focused: bool = false
+    pub query: str = ""
+    /// The whole query is selected, so typing replaces it. Otherwise the caret sits at the end.
+    pub all_selected: bool = false
+    /// The part of the query an input method is composing, always at its end.
+    pub marked: Option<core.Range> = .None
+}
+
+/// Opens the bar. With `focus`, typing starts a new query.
+pub fn FindBar.show(mut f: FindBar, focus: bool) {
+    f.open = true
+    if focus {
+        f.focused = true
+        f.all_selected = !f.query.is_empty()
+    }
+}
+
+/// The query without text still being composed, so a half-typed syllable finds nothing.
+pub fn FindBar.committed(f: FindBar) -> str {
+    match f.marked { .Some(m) => f.query[0..m.start].clone(), .None => f.query.clone() }
+}
+
+/// Puts `text` where the composed or selected part of the query is, or at its end.
+pub fn FindBar.insert(mut f: FindBar, text: str, composing: bool) {
+    let start = match f.marked { .Some(m) => m.start, .None => if f.all_selected { 0 } else { f.query.len() } }
+    let line = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+    f.query = "${f.query[0..start]}${line}"
+    f.marked = if composing && !text.is_empty() { .Some(core.Range { start, end: f.query.len() }) } else { .None }
+    f.all_selected = false
+}
+
+pub fn FindBar.backspace(mut f: FindBar) {
+    let end = if f.all_selected { 0 } else { std.text.prev_grapheme(f.query, f.query.len()) }
+    f.query = f.query[0..end].clone()
+    f.marked = .None
+    f.all_selected = false
+}

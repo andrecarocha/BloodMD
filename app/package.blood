@@ -2,8 +2,12 @@
 Package {
     name: "bloodmd"
     entry: "bloodmd.main"
+    caps: [.Fs, .Env, .Clock, .Scheduler]
+    // No C symbols of its own. This lets `Measure.Live` be provided with the window it measures in.
+    ffi: Ffi { symbols: [] }
     deps: [
         Dep { name: "core" }
+        Dep { name: "files", allow_ffi: true, caps: [.Fs, .Env, .Clock] }
         Dep { name: "mac", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

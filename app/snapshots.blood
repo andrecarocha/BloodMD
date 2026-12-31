@@ -1,0 +1,54 @@
+/// The thread that owns the recovery store. It takes jobs in order, so the window thread never waits
+/// for a flush once windows are up, and a snapshot is always written before it is forgotten.
+namespace bloodmd
+
+pub enum Job {
+    /// Window `win` shows the document recovered from `slot`.
+    Adopt { win: u64, slot: files.Slot }
+    Write(Snapshot)
+    /// The text of window `win` up to `version` needs no recovery.
+    Forget { win: u64, version: u64 }
+}
+
+/// Unsaved text of window `win`, and the file it belongs to.
+pub struct Snapshot {
+    pub win: u64
+    pub version: u64
+    pub text: str
+    pub path: Option<str>
+    pub recovered_from: Option<str>
+    pub stamp: Option<files.Stamp>
+}
+
+/// Sends what earlier sessions left in `folder` to `found`, then runs jobs until `jobs` closes.
+pub fn keep_snapshots(folder: str, found: std.sync.Channel<std.Result<files.Recovery, files.Failed>>, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, std.sys.Clock, files.Sys, files.Volume } {
+    let store = files.RecoveryStore.new(folder)
+    defer files.RecoveryStore.close(move store)
+    let _ = found.send(try store.recover())
+    let slots: Vec<(u64, files.Slot)> = []
+    // A failing folder is logged once, not every two seconds.
+    let reported = false
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        try {
+            match move job {
+                .Adopt { win, slot } => slots.push((win, slot))
+                .Write(s) => {
+                    let slot = match slot_of(slots, s.win) { .Some(known) => known, .None => { let new = store.slot(); slots.push((s.win, new)); new } }
+                    let _ = store.write(files.Draft { slot, version: s.version, text: s.text, path: s.path, recovered_from: s.recovered_from, stamp: s.stamp })?
+                }
+                .Forget { win, version } => if slot_of(slots, win) is .Some(slot) { store.discard(slot, version)? }
+            }
+        } catch {
+            files.Failed { message } => {
+                if !reported { files.Sys.log("couldn't update a recovery snapshot: $message") }
+                reported = true
+            }
+        }
+    }
+}
+
+priv fn slot_of(slots: Vec<(u64, files.Slot)>, win: u64) -> Option<files.Slot> {
+    for (id, slot) in slots { if id == win { return .Some(slot) } }
+    .None
+}

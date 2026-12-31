@@ -1,0 +1,22 @@
+/// The file a window's document belongs to.
+namespace bloodmd
+
+pub struct File {
+    pub path: Option<str> = .None
+    pub stamp: Option<files.Stamp> = .None
+    /// The file this unsaved copy was recovered from.
+    pub recovered_from: Option<str> = .None
+}
+
+pub fn base_name(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { at = i + 1 } }
+    path[at..path.len()].clone()
+}
+
+pub fn File.title(f: File) -> str {
+    match f.path {
+        .Some(p) => base_name(p)
+        .None => match f.recovered_from { .Some(p) => "${base_name(p)} (recovered)", .None => "Untitled" }
+    }
+}

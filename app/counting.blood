@@ -1,0 +1,26 @@
+/// The thread that counts words. Counting takes about as long as parsing, so a large document does it
+/// here while typing goes on.
+namespace bloodmd
+
+/// The text of window `win` at `version`, to be counted.
+pub struct Uncounted {
+    pub win: u64
+    pub version: u64
+    pub text: str
+}
+
+@derive(Copy)
+pub struct Counted {
+    pub win: u64
+    pub version: u64
+    pub stats: core.Stats
+}
+
+/// Counts texts until `texts` closes. Each result wakes the window thread.
+pub fn keep_counting(texts: std.sync.Channel<Uncounted>, counts: std.sync.Channel<Counted>) needs { mac.Wake } {
+    loop {
+        let t = texts.recv() catch { std.sync.ChannelClosed => return }
+        let _ = counts.send(Counted { win: t.win, version: t.version, stats: core.stats(t.text) })
+        mac.Wake.wake()
+    }
+}

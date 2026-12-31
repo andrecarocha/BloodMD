@@ -1,0 +1,30 @@
+namespace bloodmd
+
+priv fn one(copy: Option<files.CopyReason>) -> Vec<Reopened> { [Reopened { name: "a.md", copy }] }
+priv const SAFE: str = "Save to keep them. Files on disk stay as they were until you do."
+
+test "nothing left behind says nothing" { assert recovery_notice([], 0, false) is .None }
+
+test "one recovered document is named" {
+    let .Some(n) = recovery_notice(one(.None), 0, false) else { assert false; return }
+    assert n.title == "BloodMD recovered unsaved changes to “a.md”." && n.detail == SAFE && !n.warning
+}
+
+test "a copy says why and that saving asks for a name" {
+    let .Some(n) = recovery_notice(one(.Some(.FileChanged)), 0, false) else { assert false; return }
+    assert n.detail == "$SAFE “a.md” changed or is missing on disk since BloodMD last opened or saved it, so these changes open as “a.md (recovered)”. Saving a copy asks for a new name."
+}
+
+test "several documents and leftovers are counted" {
+    let two: Vec<Reopened> = [Reopened { name: "a.md", copy: .None }, Reopened { name: "b.md", copy: .None }]
+    let .Some(n) = recovery_notice(two, 1, false) else { assert false; return }
+    assert n.title == "BloodMD recovered unsaved changes to 2 documents."
+    assert n.detail == "$SAFE 1 more unsaved document couldn’t be reopened now. BloodMD keeps it and tries again at the next launch."
+}
+
+test "a folder that gives nothing back is a warning" {
+    let .Some(n) = recovery_notice([], 2, false) else { assert false; return }
+    assert n.warning && n.title == "BloodMD couldn’t reopen 2 unsaved documents."
+    let .Some(n) = recovery_notice([], 0, true) else { assert false; return }
+    assert n.warning && n.detail == MAY_BE_WAITING
+}

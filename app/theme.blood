@@ -38,10 +38,49 @@ pub const LINE_HEIGHT: f32 = 1.6
 /// About 70 characters, the classic comfortable measure for long-form reading and writing.
 pub const MAX_TEXT_WIDTH: f32 = 720.0
 
-/// Font slots for the faces `ui` does not have, registered at startup.
+/// Font slots for the faces `ui` does not have. `FACES` registers them at startup.
 pub const FACE_ITALIC: u8 = 16
-pub const FACE_BOLD_ITALIC: u8 = 17
-pub const FACE_CODE: u8 = 18
+pub const FACE_SEMIBOLD_ITALIC: u8 = 17
+pub const FACE_BOLD_ITALIC: u8 = 18
+pub const FACE_CODE: u8 = 19
+pub const FACE_CODE_BOLD: u8 = 20
+pub const FACE_CODE_ITALIC: u8 = 21
+pub const FACE_CODE_BOLD_ITALIC: u8 = 22
+
+pub const FACES: [(u8, str); 7] = [
+    (FACE_ITALIC, mac.ITALIC), (FACE_SEMIBOLD_ITALIC, mac.SEMIBOLD_ITALIC), (FACE_BOLD_ITALIC, mac.BOLD_ITALIC),
+    (FACE_CODE, "Menlo-Regular"), (FACE_CODE_BOLD, "Menlo-Bold"),
+    (FACE_CODE_ITALIC, "Menlo-Italic"), (FACE_CODE_BOLD_ITALIC, "Menlo-BoldItalic"),
+]
+
+/// Headings are bold and strong text is semibold, except in code: Menlo has no semibold.
+pub fn face_of(s: core.Style) -> u8 {
+    let bold = s.heading > 0
+    if s.code || s.code_block {
+        match (bold || s.strong, s.emphasis) {
+            (false, false) => FACE_CODE
+            (true, false) => FACE_CODE_BOLD
+            (false, true) => FACE_CODE_ITALIC
+            (true, true) => FACE_CODE_BOLD_ITALIC
+        }
+    } else if bold {
+        if s.emphasis { FACE_BOLD_ITALIC } else { ui.FACE_BOLD }
+    } else if s.strong {
+        if s.emphasis { FACE_SEMIBOLD_ITALIC } else { ui.FACE_SEMIBOLD }
+    } else if s.emphasis { FACE_ITALIC } else { ui.FACE_REGULAR }
+}
+
+pub fn Theme.color_of(t: Theme, s: core.Style) -> ui.Color {
+    if s.syntax { t.syntax }
+    else if s.list_marker { t.accent }
+    else if s.heading > 0 { t.heading }
+    else if s.link { t.link }
+    else if s.meta { t.meta }
+    else if s.code || s.code_block { t.code_text }
+    else if s.quote { t.quote }
+    else if s.html { t.text_muted }
+    else { t.text }
+}
 
 /// Font size multiplier per heading level, 0 for body text.
 pub fn heading_scale(level: u8) -> f32 {
@@ -53,6 +92,10 @@ pub fn heading_scale(level: u8) -> f32 {
         _ => 1.0
     }
 }
+
+/// `color` laid over `under` at its own alpha, as AppKit mixes them. `ui` mixes in linear light, which
+/// comes out paler, so nothing translucent is painted.
+pub fn tint(under: ui.Color, color: ui.Color) -> ui.Color { under.over_srgb(color, color.a) }
 
 priv fn rgb(hex: u32) -> ui.Color { rgba(hex << 8 | 0xFF) }
 

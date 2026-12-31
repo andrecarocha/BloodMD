@@ -19,6 +19,13 @@ pub fn Document.from_text(text: str) -> Document {
     Document { buffer: Buffer.from_text(text) }
 }
 
+/// Unsaved text brought back after a crash. It continues at `version`, the one its snapshot on disk
+/// has, so later snapshots are newer.
+pub fn Document.recovered(text: str, version: u64) -> Document {
+    let at = std.num.max<u64>(version, 1)
+    Document { buffer: Buffer.from_text(text), version: at, saved_version: at - 1 }
+}
+
 pub fn Document.buffer(d: Document) -> view Buffer { d.buffer }
 
 /// The whole text, copied.
