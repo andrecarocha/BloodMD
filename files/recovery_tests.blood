@@ -1,0 +1,538 @@
+namespace files
+
+test "discard removes the snapshot and a missing one is fine" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("draft")
+        assert store.write(d.draft(slot))?
+        assert texts(dir)? == ["draft"]
+        store.discard(slot, d.version)?
+        assert texts(dir)?.is_empty()
+        store.discard(slot, d.version)?
+        store.discard(store.slot(), 7)?
+    }
+}
+
+test "discard of an older version keeps a newer snapshot" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("a")
+        let asked = d.version
+        d.append("b")
+        assert store.write(d.draft(slot))?
+        store.discard(slot, asked)?
+        assert texts(dir)? == ["ab"]
+    }
+}
+
+test "a draft at or below a discarded version writes nothing" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("a")
+        let late = d.draft(slot)
+        store.discard(slot, d.version)?
+        assert !store.write(move late)?
+        assert !store.write(d.draft(slot))?
+
+        d.append("b")
+        assert store.write(d.draft(slot))?
+        store.discard(slot, d.version)?
+        assert texts(dir)?.is_empty()
+
+        d.append("c")
+        assert store.write(d.draft(slot))?
+        assert texts(dir)? == ["abc"]
+    }
+}
+
+test "an older draft finishing last does not replace a newer one" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("a")
+        let older = d.draft(slot)
+        d.append("b")
+        assert store.write(d.draft(slot))?
+        assert !store.write(move older)?
+        assert texts(dir)? == ["ab"]
+    }
+}
+
+test "a discard between staging and committing wins" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("draft")
+        let temp = stage(store, d.draft(slot))?
+        assert unlocked_names(dir)?.len() == 1
+        store.discard(slot, d.version)?
+        assert !commit(store, d.draft(slot), temp, .None)?
+        assert unlocked_names(dir)?.is_empty()
+    }
+}
+
+test "concurrent drafts converge on the newest version" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        provide { std.tasks.PoolTasks } {
+            for round in 0..5 {
+                let slot = store.slot()
+                let d = Doc { text: "" }
+                let drafts: Vec<Draft> = []
+                for i in 0..8 {
+                    d.append("$round:$i ")
+                    drafts.push(d.draft(slot))
+                }
+                let failures = std.sync.Atomic.new(0u64)
+                let order: Vec<u64> = [5, 2, 7, 0, 6, 3, 1, 4]
+                std.tasks.par_for(order.view_of(), |i: u64| -> () {
+                    let _ = store.write(drafts[i].clone()) catch {
+                        Failed => {
+                            let _ = failures.fetch_add(1, .AcqRel)
+                            false
+                        }
+                    }
+                })
+                assert std.sync.Atomic.into_inner(move failures) == 0
+                assert texts(dir)? == [d.text.clone()]
+                store.discard(slot, d.version)?
+                assert unlocked_names(dir)?.is_empty()
+            }
+        }
+    }
+}
+
+test "a write never touches the document file and stays in the folder" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let file = "$docs/note.md"
+        put(file, "original")?
+        let before = stat(file)?
+        assert store.write(open_insert(file, "edit ")?.draft(store.slot()))?
+        assert get(file)? == "original"
+        assert stat(file)?.modified == before.modified
+        assert names(docs)? == ["note.md"]
+        assert unlocked_names(t.path())? == ["docs", "recovery"]
+        let snapshots = unlocked_names(dir)?
+        assert snapshots.len() == 1 && snapshots[0].ends_with(SUFFIX)
+    }
+}
+
+test "an untitled document emptied leaves nothing to recover" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("draft")
+        assert store.write(d.draft(slot))?
+        d.set("")
+        assert !store.write(d.draft(slot))?
+        assert texts(dir)?.is_empty()
+        d.set("again")
+        assert store.write(d.draft(slot))?
+        assert texts(dir)? == ["again"]
+    }
+}
+
+test "an emptied file keeps its snapshot since saving would empty the file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let d = Doc.open(file)?
+        d.set("")
+        assert store.write(d.draft(store.slot()))?
+        assert texts(dir)? == [""]
+    }
+}
+
+test "the folder and its files are private" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let nested = "$dir/BloodMD/Recovery"
+        let store = RecoveryStore.new(nested)
+        defer RecoveryStore.close(move store)
+        assert store.write(Doc.edited("secret").draft(store.slot()))?
+        assert mode(dir)? == 0o700 && mode(nested)? == 0o700
+        let files = names(nested)?
+        assert files.len() == 2
+        for f in files { assert mode("$nested/$f")? == 0o600 }
+    }
+}
+
+test "a write says why the folder can't be made" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        put(dir, "a file where the folder goes")?
+        let e = try store.write(Doc.edited("draft").draft(store.slot()))
+        assert e is .Err(_)
+        assert get(dir)? == "a file where the folder goes"
+    }
+}
+
+test "a failed write lets the next one through" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        std.sys.Fs.make_dir_all("${snapshot_file(store, slot)}/in the way")?
+        let d = Doc.edited("draft")
+        assert (try store.write(d.draft(slot))) is .Err(_)
+        assert (try store.discard(slot, 0)) is .Err(_)
+        std.sys.Fs.remove_tree(snapshot_file(store, slot))?
+        assert store.write(d.draft(slot))?
+        assert unlocked_names(dir)?.len() == 1
+    }
+}
+
+test "a folder deleted while running is made again by the next write" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        {
+            defer RecoveryStore.close(move store)
+            let slot = store.slot()
+            let d = Doc.edited("draft")
+            assert store.write(d.draft(slot))?
+            std.sys.Fs.remove_tree(dir)?
+            d.append(" more")
+            assert store.write(d.draft(slot))?
+            assert store.write(Doc.edited("other window").draft(store.slot()))?
+            assert texts(dir)? == ["draft more", "other window"]
+            assert relaunch(dir)?.recovered.is_empty()
+        }
+        assert relaunch(dir)?.recovered.len() == 2
+    }
+}
+
+test "a folder deleted under two running sessions leaves neither unlocked" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        {
+            let a = RecoveryStore.new(dir)
+            defer RecoveryStore.close(move a)
+            let b = RecoveryStore.new(dir)
+            defer RecoveryStore.close(move b)
+            let a_slot = a.slot()
+            let b_slot = b.slot()
+            let a_doc = Doc.edited("a")
+            let b_doc = Doc.edited("b")
+            assert a.write(a_doc.draft(a_slot))?
+            assert b.write(b_doc.draft(b_slot))?
+
+            // B makes the folder again, so A's next write finds it in place.
+            std.sys.Fs.remove_tree(dir)?
+            b_doc.append(" more")
+            assert b.write(b_doc.draft(b_slot))?
+            a_doc.append(" more")
+            assert a.write(a_doc.draft(a_slot))?
+            assert relaunch(dir)?.recovered.is_empty()
+            assert texts(dir)? == ["a more", "b more"]
+        }
+        assert relaunch(dir)?.recovered.len() == 2
+    }
+}
+
+test "a deleted folder gets every unsaved window back at the next write" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("window one")
+        assert store.write(d.draft(slot))?
+        assert store.write(Doc.edited("window two").draft(store.slot()))?
+        std.sys.Fs.remove_tree(dir)?
+        d.append(" more")
+        assert store.write(d.draft(slot))?
+        assert texts(dir)? == ["window one more", "window two"]
+    }
+}
+
+test "a write at the floor after a deleted folder brings every snapshot back" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("window one")
+        assert store.write(d.draft(slot))?
+        assert store.write(Doc.edited("window two").draft(store.slot()))?
+        // Nothing edited since, as at a quit right after the folder went.
+        std.sys.Fs.remove_tree(dir)?
+        assert !store.write(d.draft(slot))?
+        assert texts(dir)? == ["window one", "window two"]
+    }
+}
+
+test "a write at the floor in a session that never wrote makes no folder" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("draft")
+        store.discard(slot, d.version)?
+        assert !store.write(d.draft(slot))?
+        assert !exists(dir)
+    }
+}
+
+test "a discarded snapshot stays gone after a deleted folder" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("saved text")
+        assert store.write(d.draft(slot))?
+        store.discard(slot, d.version)?
+        std.sys.Fs.remove_tree(dir)?
+        assert store.write(Doc.edited("other").draft(store.slot()))?
+        assert texts(dir)? == ["other"]
+    }
+}
+
+/// Writes `d`, deletes the folder, locks it again, and stages a rewrite of `d` without committing it.
+fn stage_rewrite(store: RecoveryStore, slot: Slot, d: Doc) -> (str, u64) needs { std.sys.Fs, Sys, Volume, std.r#test.Asserts } fails { std.sys.IoError, Failed } {
+    assert store.write(d.draft(slot))?
+    std.sys.Fs.remove_tree(store.dir)?
+    claim(store)?
+    (stage(store, d.draft(slot))?, store.session.with { mut s => s.generation })
+}
+
+test "a rewrite staged before a newer write does not replace it" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("v1")
+        let old = d.draft(slot)
+        let (temp, generation) = stage_rewrite(store, slot, d)?
+        d.append(" v2")
+        assert store.write(d.draft(slot))?
+        assert !commit(store, move old, temp, .Some(generation))?
+        assert texts(dir)? == ["v1 v2"]
+        assert unlocked_names(dir)?.len() == 1
+    }
+}
+
+test "a rewrite staged before a discard does not bring the text back" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("v1")
+        let old = d.draft(slot)
+        let (temp, generation) = stage_rewrite(store, slot, d)?
+        store.discard(slot, d.version)?
+        assert !commit(store, move old, temp, .Some(generation))?
+        assert unlocked_names(dir)?.is_empty()
+    }
+}
+
+test "a rewrite of an older draft does not replace the snapshot it lost" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("v1")
+        let old = d.draft(slot)
+        assert store.write(d.draft(slot))?
+        d.append(" v2")
+        assert store.write(d.draft(slot))?
+        std.sys.Fs.remove_tree(dir)?
+        claim(store)?
+        let temp = stage(store, old)?
+        let generation = store.session.with { mut s => s.generation }
+        assert !commit(store, move old, temp, .Some(generation))?
+        restore(store)?
+        assert texts(dir)? == ["v1 v2"]
+    }
+}
+
+test "a snapshot that failed to come back is written at the next write" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("window one")
+        let other = store.slot()
+        assert store.write(d.draft(slot))?
+        assert store.write(Doc.edited("window two").draft(other))?
+        std.sys.Fs.remove_tree(dir)?
+        std.sys.Fs.make_dir_all(snapshot_file(store, other))?
+        d.append(" more")
+        assert (try store.write(d.draft(slot))) is .Err(_)
+        assert texts(dir)? == ["window one more"]
+
+        std.sys.Fs.remove_tree(snapshot_file(store, other))?
+        assert !store.write(d.draft(slot))?
+        assert texts(dir)? == ["window one more", "window two"]
+    }
+}
+
+test "a window whose own write fails still brings the others back" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let slot = store.slot()
+        let d = Doc.edited("window one")
+        assert store.write(d.draft(slot))?
+        assert store.write(Doc.edited("window two").draft(store.slot()))?
+        std.sys.Fs.remove_tree(dir)?
+        std.sys.Fs.make_dir_all(snapshot_file(store, slot))?
+        d.append(" more")
+        assert (try store.write(d.draft(slot))) is .Err(_)
+        assert texts(dir)? == ["window two"]
+    }
+}
+
+/// What a lock that failed with `kind` means: "free", "held" or "error".
+fn meaning(kind: std.sys.IoKind, local: bool) -> str {
+    let r = try lock_failed(std.sys.IoError { kind, path: "" }, local)
+    match r {
+        .Ok(free) => if free { "free" } else { "held" }
+        .Err(_) => "error"
+    }
+}
+
+test "a file system that cannot lock lets every session go ahead" {
+    for code in [std.os.ENOTSUP, 102, std.os.EBADF] { assert meaning(.Other { code }, true) == "free" }
+    // ENOLCK
+    assert meaning(.Other { code: 77 }, false) == "free"
+    assert meaning(.Other { code: 77 }, true) == "error"
+    assert meaning(.WouldBlock, true) == "held"
+    assert meaning(.Other { code: std.os.EIO }, true) == "error"
+}
+
+test "the temp folder is on a local disk" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        std.sys.Fs.create_dir(dir)?
+        let file = "$dir/probe"
+        put(file, "")?
+        let fd = std.sys.Fs.open(file, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        assert Volume.is_local(fd.borrow().raw_fd())
+    }
+}
+
+test "stores made in one process never share a session" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let ids = std.Set.new()
+        for _ in 0..10_000 {
+            let store = RecoveryStore.new(dir)
+            ids.insert(store.id.clone())
+            RecoveryStore.close(move store)
+        }
+        assert ids.len() == 10_000
+    }
+}
+
+test "a session is named after its start time and process" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let parts = store.id.split("-")
+        let age = std.sys.Clock.wall().ns - std.num.parse_u64(parts[0])?.to_i64()
+        assert age >= 0 && age < 60_000_000_000
+        assert parts[1] == "${std.sys.Process.pid()}"
+    }
+}
+
+test "snapshots go in the user's library unless the environment names a folder" {
+    provide { std.sys.Env.Test } {
+        assert recovery_dir().is_none()
+        std.sys.Env.Test.set("HOME", "/Users/me")
+        assert recovery_dir() == .Some("/Users/me/Library/Application Support/BloodMD/Recovery")
+        std.sys.Env.Test.set("BLOODMD_RECOVERY_DIR", "")
+        assert recovery_dir() == .Some("/Users/me/Library/Application Support/BloodMD/Recovery")
+        std.sys.Env.Test.set("BLOODMD_RECOVERY_DIR", "/tmp/elsewhere")
+        assert recovery_dir() == .Some("/tmp/elsewhere")
+    }
+}

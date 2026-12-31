@@ -1,0 +1,53 @@
+namespace files
+
+/// What every spelling of one file has in common, for telling whether two paths name the same file.
+/// It is not a path to open or show.
+///
+/// A found file's key and a missing file's never match, since only the missing one's name is folded.
+@derive(Eq, Hash, Show)
+pub struct FileKey {
+    priv found: bool
+    priv path: str
+}
+
+pub fn FileKey.of(path: str) -> FileKey needs { std.sys.Fs, Sys } {
+    if real_path(path) is .Some(real) { return FileKey { found: true, path: real } }
+    // The folder resolved and the name folded the way the volume compares names, since a recovered
+    // window can be bound to a file that was deleted and the system can't say how it was spelled.
+    let full = absolute(path)
+    let name = std.path.file_name(full) ?? ""
+    let folder = real_path(std.path.parent(full) ?? "")
+    if name.is_empty() || folder.is_none() { return FileKey { found: false, path: full } }
+    let folder = folder ?? ""
+    FileKey { found: false, path: std.path.join(folder, fold(name, Sys.ignores(folder)) ?? name) }
+}
+
+/// `realpath`, which on APFS and HFS+ gives every spelling of one file one path. `std.sys.Fs.resolve`
+/// keeps the case it was given.
+priv fn real_path(path: str) -> Option<str> needs { Sys } {
+    let out: Vec<u8> = Vec.filled(PATH_MAX, 0)
+    let n = Sys.real_path(path, mut out)
+    if n < 0 { return .None }
+    text_of(out[0..n.to_u64()])
+}
+
+/// `name` folded the way a volume that ignores `ignores` compares names (see `files.c`), or `None`
+/// when it compares names as spelled.
+priv fn fold(name: str, ignores: u32) -> Option<str> needs { Sys } {
+    if ignores == 0 { return .None }
+    let out: Vec<u8> = Vec.filled(PATH_MAX * 3, 0)
+    let n = Sys.fold(name, ignores, mut out)
+    if n < 0 { return .None }
+    text_of(out[0..n.to_u64()])
+}
+
+priv fn text_of(bytes: [u8]) -> Option<str> {
+    try { .Some(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed => .None }
+}
+
+/// `path` from the root, with its `..` and symlinks left in.
+priv fn absolute(path: str) -> str needs { std.sys.Fs } {
+    if std.path.is_abs(path) { return path.clone() }
+    let here = std.sys.Fs.resolve(".") catch { std.sys.IoError => return path.clone() }
+    std.path.join(here, path)
+}

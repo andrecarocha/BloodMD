@@ -1,0 +1,295 @@
+namespace files
+
+/// What `RecoveryStore.recover` found.
+pub struct Recovery {
+    /// Every snapshot taken into this session, oldest first.
+    recovered: Vec<Recovered>
+    /// How many snapshots couldn't be read or taken now, or belong to a session whose lock couldn't
+    /// be opened. They stay on disk for the next launch. One another BloodMD took is not counted.
+    skipped: u64
+    /// Whether listing the folder failed partway. The snapshots it didn't reach, if any, stay on
+    /// disk for the next launch and aren't counted.
+    incomplete: bool
+}
+
+/// A snapshot found at launch, to reopen as a document with unsaved changes. `path`,
+/// `recovered_from` and `stamp` are what its next `Draft` needs.
+pub struct Recovered {
+    slot: Slot
+    /// The version already on disk, so the document must start at it.
+    version: u64
+    text: str
+    path: Option<str>
+    recovered_from: Option<str>
+    stamp: Option<Stamp>
+    /// Why this is an unbound copy of `recovered_from`, if it is.
+    copy: Option<CopyReason>
+}
+
+/// Why a recovered document came back as an unbound "(recovered)" copy.
+@derive(Copy, Eq, Show)
+pub enum CopyReason {
+    /// The file isn't as the snapshot left it: it changed since the document last opened or saved
+    /// it, it was deleted after the snapshot or appeared after one that found it gone, or it
+    /// couldn't be checked at launch. A file already gone at the snapshot and still gone binds.
+    FileChanged
+    /// A newer recovered snapshot whose file is unchanged is bound to it.
+    NewerSnapshot
+    /// The snapshot was never bound to the file: the window already held a "(recovered)" copy, or
+    /// the file couldn't be checked when it was taken.
+    WasCopy
+}
+
+/// Every valid snapshot left by a BloodMD that is no longer running, oldest first. Each is moved
+/// into this session and keeps its file through `slot`, so a second crash before the next edit still
+/// has it. A document is bound to its file only if the file is still as the document last opened or
+/// saved it and no newer snapshot binds to it, whether taken here or by a BloodMD launching at the
+/// same moment; otherwise it comes back as an unbound copy, so saving asks for a path instead of
+/// writing the file. Invalid files are left on disk, since a newer BloodMD may own them. Leftover
+/// temp files are deleted. Never opens the user's files.
+pub fn RecoveryStore.recover(store: RecoveryStore) -> Recovery needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    let scan = Scan {}
+    let error: i32 = 0
+    let dir = Sys.open_dir(store.dir, mut error)
+    if dir == 0 {
+        if error == std.os.ENOENT { return Recovery { recovered: [], skipped: 0, incomplete: false } }
+        fail Failed { message: describe(error) }
+    }
+    {
+        defer Sys.close_dir(dir)
+        let name: Vec<u8> = Vec.filled(PATH_MAX, 0)
+        loop {
+            let n = Sys.next_entry(dir, mut name)
+            if n < 0 {
+                Sys.log("could not list the whole recovery folder")
+                scan.incomplete = true
+            }
+            if n <= 0 { break }
+            // Names that aren't UTF-8 aren't BloodMD's.
+            if text_of(name[0..n.to_u64()]) is .Some(name) { look_at(store, mut scan, name) }
+        }
+    }
+    take(store, move scan)
+}
+
+/// What listing the folder has turned up so far. The listing is not a snapshot: other BloodMDs
+/// create and rename files while it runs.
+priv struct Scan {
+    sessions: Vec<(str, Liveness)> = []
+    found: Vec<Found> = []
+    leftovers: Vec<str> = []
+    skipped: u64 = 0
+    incomplete: bool = false
+}
+
+priv struct Found {
+    modified_ns: i64
+    name: str
+    snapshot: Snapshot
+}
+
+/// Whether the BloodMD that owns a session may still be running.
+@derive(Copy, Eq, Show)
+priv enum Liveness {
+    Gone
+    Running
+    /// Its lock file exists but can't be opened. A running BloodMD's normally can, so its snapshots
+    /// are counted as skipped rather than silently kept.
+    Unknown
+}
+
+priv fn look_at(store: RecoveryStore, mut scan: Scan, name: str) needs { std.sys.Fs, Sys, Volume } {
+    // A staged lock exists before its session's ".lock" does, so it says nothing about whether that
+    // session is running.
+    if name.ends_with(STAGED_LOCK_SUFFIX) { return }
+    let session = session_of(name)
+    if session == store.id { return }
+    let is_snapshot = !name.starts_with(".") && name.ends_with(SUFFIX)
+    match liveness_in(mut scan, store.dir, session) {
+        .Gone => {}
+        .Running => return
+        .Unknown => {
+            if is_snapshot { scan.skipped += 1 }
+            return
+        }
+    }
+    let path = "${store.dir}/$name"
+    if name.starts_with(".") && (name.ends_with(TEMP_SUFFIX) || name.ends_with(LOCK_SUFFIX)) { scan.leftovers.push(path.clone()) }
+    if !is_snapshot { return }
+    let (modified_ns, bytes) = read_with_time(path) catch {
+        e => {
+            // When it isn't found, another BloodMD took it after the listing.
+            if !(e.kind is .NotFound) {
+                Sys.log("could not read the recovery snapshot $name: ${e.kind.message()}")
+                scan.skipped += 1
+            }
+            return
+        }
+    }
+    if decode(bytes.view_of()) is .Some(snapshot) { scan.found.push(Found { modified_ns, name: name.clone(), snapshot }) }
+}
+
+/// The session a folder entry belongs to: its name without a leading dot, up to the first ".".
+priv fn session_of(name: str) -> str {
+    let start = if name.starts_with(".") { 1 } else { 0 }
+    name[start..].clone().split(".")[0].clone()
+}
+
+/// The contents of `path` and its modification time, from one open file, so they describe the same
+/// file even if another BloodMD renames it meanwhile.
+priv fn read_with_time(path: str) -> (i64, std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let modified = std.sys.Fs.stat_fd(fd)?.modified.ns
+    (modified, std.sys.Fs.read_regular_bounded_fd(fd, std.sys.MAX_FILE_LEN)?)
+}
+
+/// Asks about each session once.
+priv fn liveness_in(mut scan: Scan, dir: str, session: str) -> Liveness needs { std.sys.Fs, Sys, Volume } {
+    for (known, state) in scan.sessions { if known == session { return state } }
+    let state = liveness(dir, session)
+    scan.sessions.push((session.clone(), state))
+    state
+}
+
+/// A session without a lock file is gone, since a session locks before it writes.
+priv fn liveness(dir: str, session: str) -> Liveness needs { std.sys.Fs, Sys, Volume } {
+    let fd = std.sys.Fs.open(lock_file(dir, session), .Read) catch {
+        e => {
+            if e.kind is .NotFound { return .Gone }
+            Sys.log("could not check the recovery session $session: ${e.kind.message()}")
+            return .Unknown
+        }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    // Shared, so two launches probing one dead session at once don't take each other's probe for the
+    // running BloodMD. An error counts as running and isn't counted as skipped: `ENOLCK` on a local
+    // disk can hit a running BloodMD's lock for a moment.
+    let free = try_lock(fd, .SharedNonBlocking) catch {
+        e => {
+            Sys.log("could not probe the recovery session $session: ${e.kind.message()}")
+            false
+        }
+    }
+    if free { .Gone } else { .Running }
+}
+
+/// A found snapshot after trying to move it into this session.
+priv struct Contender {
+    snapshot: Snapshot
+    /// Its slot and the generation it was moved in. `None` is one another BloodMD took first. It
+    /// still counts for binding, since that BloodMD may bind its file, but it opens there.
+    taken: Option<(Slot, u64)>
+}
+
+/// How a recovered document gets its file back: with the stamp a save checks the file against, or
+/// not at all.
+@derive(Copy)
+priv enum Restore {
+    Untitled
+    Bound(Option<Stamp>)
+    Unbound(CopyReason)
+}
+
+/// Moves what was found into this session and decides which file each one gets.
+priv fn take(store: RecoveryStore, move scan: Scan) -> Recovery needs { std.sys.Fs, Sys, Volume } {
+    let Scan { found, leftovers, skipped, incomplete, .. } = move scan
+    // Newest first, so `pop` gives the oldest.
+    found.sort_by { a, b => b.modified_ns.cmp(a.modified_ns).then(b.name.cmp(a.name)) }
+
+    let contenders: Vec<Contender> = []
+    while (try found.pop()) is .Ok(f) {
+        let Found { name, snapshot, .. } = move f
+        try {
+            contenders.push(Contender { snapshot, taken: .Some(move_in(store, name)?) })
+        } catch {
+            e => {
+                if e.kind is .NotFound {
+                    contenders.push(Contender { snapshot, taken: .None })
+                } else {
+                    Sys.log("could not take the recovery snapshot $name: ${e.kind.message()}")
+                    skipped += 1
+                }
+            }
+        }
+    }
+
+    // Newest first, so only the newest snapshot whose file is unchanged binds to it, here or in the
+    // BloodMD that took it. One left on disk can't be reopened now, so it takes no file.
+    let bound: Vec<FileKey> = []
+    let recovered: Vec<Recovered> = []
+    while (try contenders.pop()) is .Ok(c) {
+        let restore = restore_of(c.snapshot, mut bound)
+        if c.taken is .Some((slot, generation)) { recovered.push(reopen(store, move c.snapshot, restore, slot, generation)) }
+    }
+    recovered.reverse()
+    for path in leftovers {
+        remove_if_there(path) catch { e => Sys.log("could not remove $path: ${e.kind.message()}") }
+    }
+    Recovery { recovered, skipped, incomplete }
+}
+
+/// Renames a snapshot to a new slot of this session. The slot is used up even if that fails.
+priv fn move_in(store: RecoveryStore, name: str) -> (Slot, u64) needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    store.session.with({ mut s =>
+        claim_in(store, mut s)?
+        let slot = new_slot(mut s)
+        std.sys.Fs.rename("${store.dir}/$name", snapshot_file(store, slot))?
+        (slot, s.generation)
+    })
+}
+
+priv fn restore_of(snapshot: Snapshot, mut bound: Vec<FileKey>) -> Restore needs { std.sys.Fs, Sys } {
+    let .Some(path) = snapshot.path else { return .Untitled }
+    if snapshot.binding.is_none() { return .Unbound(.WasCopy) }
+    let now = file_now(snapshot)
+    // A found file and a missing one get different keys, so a file created or deleted since
+    // `file_now` looked would let another snapshot bind it too.
+    let key = FileKey.of(path)
+    if bound.any({ k => k == key }) { return .Unbound(.NewerSnapshot) }
+    if now is .Some(n) && n.found == key.found {
+        bound.push(key)
+        return .Bound(n.stamp)
+    }
+    .Unbound(.FileChanged)
+}
+
+@derive(Copy)
+priv struct FileNow {
+    found: bool
+    /// What a save of the recovered document checks the file against.
+    stamp: Option<Stamp>
+}
+
+/// The snapshot's file, if it is still as the binding says.
+priv fn file_now(snapshot: Snapshot) -> Option<FileNow> needs { std.sys.Fs } {
+    let .Some(path) = snapshot.path else { return .None }
+    let now: Option<Stamp> = try { .Some(stamp_from(stat(path)?)) } catch {
+        e => if e.kind is .NotFound { .None } else { return .None }
+    }
+    match (snapshot.binding, now) {
+        (.Some(.File(then)), .Some(s)) if unchanged_since_restart(then, s) => .Some(FileNow { found: true, stamp: now })
+        (.Some(.Missing(then)), .None) => .Some(FileNow { found: false, stamp: then })
+        _ => .None
+    }
+}
+
+priv fn reopen(store: RecoveryStore, move snapshot: Snapshot, restore: Restore, slot: Slot, generation: u64) -> Recovered {
+    let Snapshot { path, text, .. } = move snapshot
+    let version: u64 = 1
+    let r = match restore {
+        .Untitled => Recovered { slot, version, text, path: .None, recovered_from: .None, stamp: .None, copy: .None }
+        .Bound(stamp) => Recovered { slot, version, text, path, recovered_from: .None, stamp, copy: .None }
+        .Unbound(why) => Recovered { slot, version, text, path: .None, recovered_from: path, stamp: .None, copy: .Some(why) }
+    }
+    let draft = Draft {
+        slot
+        version
+        text: r.text.clone()
+        path: r.path.clone()
+        recovered_from: r.recovered_from.clone()
+        stamp: r.stamp
+    }
+    store.session.with { mut s => s.slots[slot.at] = SlotState { floor: version, on_disk: .Some(Written { draft, generation }) } }
+    r
+}

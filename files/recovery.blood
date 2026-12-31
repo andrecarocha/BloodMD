@@ -1,0 +1,316 @@
+namespace files
+
+// Snapshots of unsaved documents in a private folder, so a crash or a forced quit doesn't lose them.
+//
+// Every snapshot write and removal for one document is ordered by its slot's floor: the highest
+// version written or discarded. A write lands only above the floor, so late, duplicate and reordered
+// background writes can never bring back text the user saved or chose not to keep.
+//
+// Each running BloodMD is a session. Every file it writes is named "<session>.…", and it holds an
+// exclusive lock on ".<session>.lock" until it exits or dies. Recovery takes only the files of
+// sessions whose lock is free, so a second BloodMD never takes the first one's work.
+
+priv const SUFFIX: str = ".bloodmd-recovery"
+priv const TEMP_SUFFIX: str = ".bloodmd-recovery.tmp"
+priv const LOCK_SUFFIX: str = ".lock"
+priv const STAGED_LOCK_SUFFIX: str = ".lock.new"
+
+/// The app's one recovery session. Safe to lend to several threads. Every file it writes is in the
+/// folder it was made with; the user's path is only data inside a file.
+pub linear struct RecoveryStore {
+    priv dir: str
+    priv id: str
+    priv session: std.sync.Mutex<Session>
+}
+
+/// One document's snapshot file in a `RecoveryStore`.
+@derive(Copy, Eq, Show)
+pub struct Slot {
+    priv at: u64
+}
+
+/// The shared state is held only for a rename, an unlink or taking the lock, never while a snapshot
+/// is flushed to disk, so the main thread doesn't wait on a background write.
+priv linear struct Session {
+    /// The locked ".<id>.lock", from the first file this session writes.
+    lock: Option<std.os.Fd>
+    /// How many times this session found its lock file gone and locked again. That happens when the
+    /// folder was deleted, and every snapshot written before it went with the folder.
+    generation: u64
+    /// The generation for which every slot's snapshot was written again.
+    restored: u64
+    temps: u64
+    slots: Vec<SlotState>
+}
+
+priv struct SlotState {
+    /// The highest version written or discarded.
+    floor: u64 = 0
+    /// What the snapshot file holds, and the generation it was written in.
+    on_disk: Option<Written> = .None
+}
+
+priv struct Written {
+    draft: Draft
+    generation: u64
+}
+
+/// Where the app keeps its snapshots: `BLOODMD_RECOVERY_DIR`, or a folder in the user's Library.
+pub fn recovery_dir() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("BLOODMD_RECOVERY_DIR") is .Some(dir) && !dir.is_empty() { return .Some(dir) }
+    if std.sys.Env.var("HOME") is .Some(home) && !home.is_empty() {
+        return .Some(std.path.join(home, "Library/Application Support/BloodMD/Recovery"))
+    }
+    .None
+}
+
+/// Touches no file until the first write or recovery.
+pub fn RecoveryStore.new(dir: str) -> RecoveryStore needs { std.sys.Fs, std.sys.Clock } {
+    // The clock tells apart launches that reuse a process id, which macOS recycles, and the random
+    // number tells apart stores made in one process.
+    let (pid, nonce) = std.sys.Fs.temp_seed(dir)
+    RecoveryStore {
+        dir: dir.clone()
+        id: "${std.sys.Clock.wall().ns}-$pid-$nonce"
+        session: std.sync.Mutex.new(Session { lock: .None, generation: 0, restored: 0, temps: 0, slots: [] })
+    }
+}
+
+/// Ends the session. Snapshots not discarded stay for the next launch, as after a crash.
+pub fn RecoveryStore.close(move store: RecoveryStore) needs { std.sys.Fs } {
+    let RecoveryStore { session, .. } = move store
+    let Session { lock, .. } = std.sync.Mutex.into_inner(move session)
+    if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+}
+
+/// A slot for a new document.
+pub fn RecoveryStore.slot(store: RecoveryStore) -> Slot {
+    store.session.with { mut s => new_slot(mut s) }
+}
+
+/// Makes `draft` the snapshot on disk, atomically, and returns whether it wrote one. Capture a draft
+/// only from a document with unsaved changes. Writes nothing when a write or discard at or above its
+/// version already happened. A draft with no file to save to and no text has nothing to recover, so
+/// it removes the snapshot instead. Either way, if the folder was deleted since this session's last
+/// write, every window's snapshot is written again. Blocks on disk; safe from any thread.
+pub fn RecoveryStore.write(store: RecoveryStore, move draft: Draft) -> bool needs { std.sys.Fs, Sys, Volume } fails { Failed } {
+    let wrote = try write_own(store, move draft)
+    let restored = try recheck(store)
+    let landed = io(move wrote)?
+    io(move restored)?
+    landed
+}
+
+/// Changes up to `through_version` need no recovery. Removes the snapshot unless a newer one is
+/// already written, and rejects every later write at or below that version.
+pub fn RecoveryStore.discard(store: RecoveryStore, slot: Slot, through_version: u64) needs { std.sys.Fs, Sys } fails { Failed } {
+    io(try discard_through(store, slot, through_version))?
+}
+
+priv fn new_slot(mut s: Session) -> Slot {
+    s.slots.push(SlotState {})
+    Slot { at: s.slots.len() - 1 }
+}
+
+priv fn snapshot_file(store: RecoveryStore, slot: Slot) -> str { "${store.dir}/${store.id}.${slot.at}$SUFFIX" }
+
+priv fn lock_file(dir: str, session: str) -> str { "$dir/.$session$LOCK_SUFFIX" }
+
+priv fn discard_through(store: RecoveryStore, slot: Slot, version: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    store.session.with({ mut s =>
+        if s.slots[slot.at].floor <= version {
+            s.slots[slot.at] = SlotState { floor: version }
+            remove_if_there(snapshot_file(store, slot))?
+        }
+    })
+}
+
+priv fn write_own(store: RecoveryStore, move draft: Draft) -> bool needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    let slot = draft.slot
+    if draft.version <= store.session.with({ mut s => s.slots[slot.at].floor }) { return false }
+    if draft.path.is_none() && draft.text.is_empty() {
+        discard_through(store, slot, draft.version)?
+        return false
+    }
+    let temp = stage(store, draft)?
+    commit(store, move draft, temp, .None)?
+}
+
+/// Writes a complete, synced temp file of `draft` next to its snapshot.
+priv fn stage(store: RecoveryStore, draft: Draft) -> str needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    claim(store)?
+    let n = store.session.with({ mut s =>
+        s.temps += 1
+        s.temps
+    })
+    let temp = "${store.dir}/.${store.id}.${draft.slot.at}.$n$TEMP_SUFFIX"
+    let head = encode_head(draft)
+    write_new(temp, head, draft.text) catch {
+        e => {
+            if !(e.kind is .NotFound) { fail e }
+            // The folder was deleted, and this session's lock with it.
+            claim(store)?
+            write_new(temp, head, draft.text)?
+        }
+    }
+    temp
+}
+
+priv fn write_new(path: str, head: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = open_private(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let done = false
+    defer { if !done { let _ = try std.sys.Fs.remove(path) } }
+    std.sys.Fs.write_all(fd, head)?
+    std.sys.Fs.write_all(fd, text)?
+    std.sys.Fs.sync(fd, .Stable)?
+    done = true
+}
+
+/// Renames `temp` into place if `draft` is newer than the floor or, with `lost_in`, if it is still
+/// the snapshot and was written before the folder was lost in that generation. Runs under the lock
+/// `discard` holds while it unlinks, so the two can never interleave.
+priv fn commit(store: RecoveryStore, move draft: Draft, temp: str, lost_in: Option<u64>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let slot = draft.slot
+    let version = draft.version
+    let pending: Option<Draft> = .Some(move draft)
+    let committed = false
+    defer { if !committed { let _ = try std.sys.Fs.remove(temp) } }
+    store.session.with({ mut s =>
+        let current = match lost_in {
+            .None => version > s.slots[slot.at].floor
+            .Some(generation) => match s.slots[slot.at].on_disk {
+                .Some(w) => w.draft.version == version && w.generation < generation
+                .None => false
+            }
+        }
+        if current {
+            std.sys.Fs.rename(temp, snapshot_file(store, slot))?
+            committed = true
+            if std.mem.replace(mut pending, .None) is .Some(d) {
+                let generation = s.generation
+                s.slots[slot.at] = SlotState { floor: version, on_disk: .Some(Written { draft: d, generation }) }
+            }
+        }
+    })
+    committed
+}
+
+/// Holds the lock on ".<id>.lock" before anything is written, so another BloodMD never sees this
+/// session's files without a held lock. If that file is missing or is not the one this session
+/// holds, the folder was deleted, and maybe made again by another BloodMD: lock again. The old lock
+/// is released only once the new one is in place.
+priv fn claim(store: RecoveryStore) needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    store.session.with({ mut s => claim_in(store, mut s)? })
+}
+
+priv fn claim_in(store: RecoveryStore, mut s: Session) needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    let lost = s.lock.is_some()
+    if s.lock is .Some(held) && held_at(held, lock_file(store.dir, store.id))? { return }
+    let fresh = new_lock(store)?
+    let old = std.mem.replace(mut s.lock, .Some(move fresh))
+    if move old is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+    if lost { s.generation += 1 }
+}
+
+/// Whether `path` is the file `held` has open.
+priv fn held_at(held: std.os.Fd, path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let mine = std.sys.Fs.stat_fd(held)?
+    let there = stat(path) catch { e => if e.kind is .NotFound { return false } else { fail e } }
+    mine.dev == there.dev && mine.inode == there.inode
+}
+
+/// A new locked ".<id>.lock", in a folder made if missing. It is locked under a staging name and
+/// then renamed, so it is never visible unlocked.
+priv fn new_lock(store: RecoveryStore) -> std.os.Fd needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    make_private_dir(store.dir)?
+    let staged = "${store.dir}/.${store.id}$STAGED_LOCK_SUFFIX"
+    let fd = open_private(staged, .ReadWriteCreate)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    if !try_lock(fd, .ExclusiveNonBlocking)? { fail std.sys.IoError { kind: .WouldBlock, path: staged } }
+    std.sys.Fs.rename(staged, lock_file(store.dir, store.id))?
+    move fd
+}
+
+/// If this session has written and its folder was deleted since, makes the folder again, locks
+/// again, and writes every snapshot again. A session that never wrote has nothing to lose and makes
+/// no folder.
+priv fn recheck(store: RecoveryStore) needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    if store.session.with({ mut s => s.lock.is_some() }) { claim(store)? }
+    restore(store)?
+}
+
+/// Writes every snapshot again that was written before the folder was last found deleted, so a
+/// window not edited since still has one. One that fails doesn't stop the others.
+priv fn restore(store: RecoveryStore) needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    let (generation, count, due) = store.session.with({ mut s => (s.generation, s.slots.len(), s.restored < s.generation) })
+    if !due { return }
+    let first_error: Option<std.sys.IoError> = .None
+    for at in 0..count {
+        rewrite(store, Slot { at }, generation) catch { e => if first_error.is_none() { first_error = .Some(e) } }
+    }
+    if first_error is .Some(e) { fail e.clone() }
+    store.session.with { mut s => s.restored = std.num.max(s.restored, generation) }
+}
+
+/// Writes the snapshot again if it was written before the folder was lost in `generation`.
+priv fn rewrite(store: RecoveryStore, slot: Slot, generation: u64) needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    let lost: Option<Draft> = store.session.with { mut s =>
+        match s.slots[slot.at].on_disk {
+            .Some(w) => if w.generation < generation { .Some(w.draft.clone()) } else { .None }
+            .None => .None
+        }
+    }
+    if move lost is .Some(draft) {
+        let temp = stage(store, draft)?
+        let _ = commit(store, move draft, temp, .Some(generation))?
+    }
+}
+
+/// Takes the lock `how` without waiting; `false` if another open file holds one that conflicts. The
+/// lock is released when the file is closed, which the kernel also does when the process dies.
+priv fn try_lock(fd: std.os.Fd, how: std.os.FlockMode) -> bool needs { std.sys.Fs, Sys, Volume } fails { std.sys.IoError } {
+    try {
+        std.sys.Fs.lock(fd, how)?
+        true
+    } catch {
+        e => lock_failed(e, Volume.is_local(fd.borrow().raw_fd()))?
+    }
+}
+
+/// What a failed lock means: `false` if another open file holds it. A file system that can't lock
+/// (some network mounts) gives `true`: every BloodMD then assumes it is the only one. `ENOLCK` means
+/// that only on a network mount. On a local disk it means the kernel is out of lock records for now,
+/// so it is an error and the next write tries again.
+priv fn lock_failed(e: std.sys.IoError, local: bool) -> bool fails { std.sys.IoError } {
+    let EOPNOTSUPP: i32 = 102
+    let ENOLCK: i32 = 77
+    match e.kind {
+        .WouldBlock => false
+        .Other { code } if code == std.os.ENOTSUP || code == EOPNOTSUPP || code == std.os.EBADF => true
+        .Other { code } if code == ENOLCK && !local => true
+        _ => fail e.clone()
+    }
+}
+
+priv fn open_private(path: str, how: std.sys.OpenHow) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let OWNER_ONLY: u32 = 384
+    std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, OWNER_ONLY)?
+}
+
+/// Makes `dir` and any missing parent, readable only by the user.
+priv fn make_private_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let OWNER_ONLY: u32 = 448
+    let made = try std.sys.Fs.create_dir_mode(dir, OWNER_ONLY)
+    let .Err(e) = made else { return }
+    if e.kind is .NotFound {
+        make_private_dir(std.path.parent(dir) ?? { fail e.clone() })?
+        std.sys.Fs.create_dir_mode(dir, OWNER_ONLY)?
+    } else {
+        if !(stat(dir)?.kind is .Dir) { fail e.clone() }
+    }
+}
+
+priv fn remove_if_there(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(path) catch { e => if !(e.kind is .NotFound) { fail e } }
+}

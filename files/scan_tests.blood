@@ -1,0 +1,797 @@
+namespace files
+
+test "bound and untitled documents come back with their unsaved text" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("my notes\nfinal café.md")?
+        put(file, "on disk")?
+        let _ = crash(dir, open_insert(file, "Edited\r\n👍🏽 ")?, 60)?
+        let _ = crash(dir, Doc.edited("scratch"), 30)?
+        let r = relaunch(dir)?
+        assert shown(r) == ["bound $file: Edited\r\n👍🏽 on disk", "untitled: scratch"]
+        assert r.skipped == 0 && !r.incomplete
+        assert get(file)? == "on disk"
+    }
+}
+
+test "long text comes back whole" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let text = "# Ünïcode heading\n\nSome prose, then 👍🏽.\n".repeat(2_000)
+        let _ = crash(dir, Doc.edited(text))?
+        assert relaunch(dir)?.recovered[0].text == text
+    }
+}
+
+test "the oldest snapshot comes first" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let _ = crash(dir, Doc.edited("newer"), 30)?
+        let _ = crash(dir, Doc.edited("older"), 60)?
+        assert shown(relaunch(dir)?) == ["untitled: older", "untitled: newer"]
+    }
+}
+
+test "a missing folder recovers nothing and is not made" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        assert relaunch(dir)?.recovered.is_empty()
+        assert !exists(dir)
+    }
+}
+
+test "a folder that can't be listed says why" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        put(dir, "a file where the folder goes")?
+        assert (try relaunch(dir)) is .Err(_)
+    }
+}
+
+/// Writes a snapshot file by hand, as `text` or with `text` after the magic line.
+fn plant(dir: str, name: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } { put("$dir/$name$SUFFIX", "$MAGIC$body")? }
+
+test "malformed snapshots are ignored and kept and temps are swept" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let valid = get("$dir/${crash(dir, Doc.edited("valid"))?}")?
+        let bad = [
+            ("truncated", valid[..valid.len() - 1].clone())
+            ("padded", "${valid}x")
+            ("newer-version", valid.replace("bloodmd-recovery 1", "bloodmd-recovery 2"))
+            ("tern", valid.replace("bloodmd-recovery 1", "tern-recovery 2"))
+            ("no-header", MAGIC)
+            ("bad-counts", "${MAGIC}0 x -\nabc")
+            ("huge-counts", "${MAGIC}18446744073709551615 4 -\nabc")
+            ("split-character", "${MAGIC}2 1 -\n/é")
+            ("relative", "${MAGIC}8 4 -\nnotes.mdtext")
+            ("extra-field", "${MAGIC}0 1 - x\nv")
+            ("bad-binding", "${MAGIC}0 1 bound\nv")
+            ("long-stamp", "${MAGIC}0 1 1:2:3:4:5\nv")
+            ("missing-no-colon", "${MAGIC}0 1 missing1:2:3:4\nv")
+        ]
+        for (name, body) in bad { put("$dir/$name$SUFFIX", body)? }
+        let raw = std.bytes.of_str("${MAGIC}0 3 -\ncaX")
+        raw[raw.len() - 1] = 0xe9
+        std.sys.Fs.write("$dir/not-utf8$SUFFIX", raw)?
+        put("$dir/.old.1.2$TEMP_SUFFIX", valid)?
+        put("$dir/notes.txt", valid)?
+
+        assert shown(relaunch(dir)?) == ["untitled: valid"]
+        for (name, body) in bad { assert get("$dir/$name$SUFFIX")? == body }
+        assert exists("$dir/not-utf8$SUFFIX") && exists("$dir/notes.txt")
+        assert !exists("$dir/.old.1.2$TEMP_SUFFIX")
+    }
+}
+
+test "a relative document path comes back absolute" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let d = Doc { text: "text", path: .Some("notes/today.md"), version: 1 }
+        let _ = crash(dir, d)?
+        let here = std.sys.Fs.resolve(".")?
+        assert shown(relaunch(dir)?) == ["bound $here/notes/today.md: text"]
+    }
+}
+
+test "a recovered snapshot survives until discarded" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let _ = crash(dir, Doc.edited("draft"))?
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let found = store.recover()?.recovered
+        assert found.len() == 1
+        let slot = found[0].slot
+        let d = Doc.reopened(found[0])
+        // Unedited, it is already on disk.
+        assert !store.write(d.draft(slot))?
+        assert texts(dir)? == ["draft"]
+
+        d.insert("more ")
+        assert store.write(d.draft(slot))?
+        assert texts(dir)? == ["more draft"]
+        store.discard(slot, d.version)?
+        assert texts(dir)?.is_empty()
+    }
+}
+
+test "a file changed or deleted after the snapshot comes back as a copy" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let same = "$docs/same.md"
+        let changed = "$docs/changed.md"
+        let touched = "$docs/touched.md"
+        let deleted = "$docs/deleted.md"
+        let age = 60
+        for file in [same.clone(), changed.clone(), touched.clone(), deleted.clone()] {
+            put(file, "on disk")?
+            let _ = crash(dir, open_insert(file, "unsaved ")?, age)?
+            age -= 10
+        }
+        put(changed, "edited elsewhere after the crash")?
+        let later = modified(touched)? + 5_000_000_000
+        put(touched, "ON DISK")?
+        set_modified(touched, later)?
+        std.sys.Fs.remove(deleted)?
+
+        assert shown(relaunch(dir)?) == [
+            "bound $same: unsaved on disk"
+            "copy of $changed (file changed): unsaved on disk"
+            "copy of $touched (file changed): unsaved on disk"
+            "copy of $deleted (file changed): unsaved on disk"
+        ]
+        assert get(changed)? == "edited elsewhere after the crash"
+        assert get(touched)? == "ON DISK"
+        assert !exists(deleted)
+    }
+}
+
+test "an outside change before the snapshot is never overwritten after recovery" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let opened = "$docs/after-open.md"
+        let saved = "$docs/after-save.md"
+        put(opened, "on disk")?
+        put(saved, "on disk")?
+        let first = open_insert(opened, "unsaved ")?
+        let second = open_insert(saved, "unsaved ")?
+        second.save()?
+        second.insert("more ")
+        let outside = "edited in another app before the crash"
+        put(opened, outside)?
+        put(saved, outside)?
+        let _ = crash(dir, first, 60)?
+        let _ = crash(dir, second, 30)?
+        assert shown(relaunch(dir)?) == [
+            "copy of $opened (file changed): unsaved on disk"
+            "copy of $saved (file changed): more unsaved on disk"
+        ]
+        assert get(opened)? == outside && get(saved)? == outside
+    }
+}
+
+test "an unchanged file binds and saves without asking" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let opened = "$docs/opened.md"
+        let saved = "$docs/saved.md"
+        put(opened, "on disk")?
+        put(saved, "on disk")?
+        let second = open_insert(saved, "unsaved ")?
+        second.save()?
+        second.insert("more ")
+        let _ = crash(dir, open_insert(opened, "unsaved ")?, 60)?
+        let _ = crash(dir, second, 30)?
+        let r = relaunch(dir)?
+        assert shown(r) == ["bound $opened: unsaved on disk", "bound $saved: more unsaved on disk"]
+        for found in r.recovered {
+            let d = Doc.reopened(found)
+            assert d.dirty()
+            assert d.try_save() == "saved"
+        }
+        assert get(opened)? == "unsaved on disk"
+        assert get(saved)? == "more unsaved on disk"
+    }
+}
+
+test "a recovered window asks before overwriting an outside change made after launch" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let _ = crash(dir, open_insert(file, "unsaved ")?)?
+        let d = Doc.reopened(relaunch(dir)?.recovered[0])
+        put(file, "edited in another app after launch")?
+        assert d.try_save() == "changed on disk"
+        assert get(file)? == "edited in another app after launch"
+        d.save_force()?
+        assert get(file)? == "unsaved on disk"
+    }
+}
+
+test "a file deleted before the snapshot binds and one that appears later is a change" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let gone = "$docs/gone.md"
+        let back = "$docs/back.md"
+        let age = 60
+        for file in [gone.clone(), back.clone()] {
+            put(file, "on disk")?
+            let d = open_insert(file, "unsaved ")?
+            std.sys.Fs.remove(file)?
+            let _ = crash(dir, d, age)?
+            age -= 30
+        }
+        let r = relaunch(dir)?
+        assert shown(r) == ["bound $gone: unsaved on disk", "bound $back: unsaved on disk"]
+        let first = Doc.reopened(r.recovered[0])
+        assert first.try_save() == "saved"
+        assert get(gone)? == "unsaved on disk"
+        let second = Doc.reopened(r.recovered[1])
+        put(back, "made by another app after launch")?
+        assert second.try_save() == "changed on disk"
+        assert get(back)? == "made by another app after launch"
+    }
+}
+
+test "an outside change that keeps the modification time comes back as a copy" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let recreated = "$docs/recreated.md"
+        let replaced = "$docs/replaced.md"
+        let resized = "$docs/resized.md"
+        for file in [recreated.clone(), replaced.clone(), resized.clone()] { put(file, "on disk")? }
+        let first = open_insert(recreated, "unsaved ")?
+        std.sys.Fs.remove(recreated)?
+        let _ = crash(dir, first, 60)?
+        let _ = crash(dir, open_insert(replaced, "unsaved ")?, 40)?
+        let _ = crash(dir, open_insert(resized, "unsaved ")?, 20)?
+
+        put(recreated, "made again before launch")?
+        let replaced_at = modified(replaced)?
+        put("$docs/replacement.tmp", "ON DISK")?
+        set_modified("$docs/replacement.tmp", replaced_at)?
+        std.sys.Fs.rename("$docs/replacement.tmp", replaced)?
+        let resized_at = modified(resized)?
+        put(resized, "on disk, longer")?
+        set_modified(resized, resized_at)?
+
+        assert shown(relaunch(dir)?) == [
+            "copy of $recreated (file changed): unsaved on disk"
+            "copy of $replaced (file changed): unsaved on disk"
+            "copy of $resized (file changed): unsaved on disk"
+        ]
+    }
+}
+
+test "a file that could not be checked at the snapshot never binds" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let file = "$docs/note.md"
+        put(file, "on disk")?
+        let d = open_insert(file, "unsaved ")?
+        std.sys.Fs.remove_tree(docs)?
+        put(docs, "a file where the folder was")?
+        let _ = crash(dir, d)?
+        std.sys.Fs.remove(docs)?
+        assert shown(relaunch(dir)?) == ["copy of $file (was a copy): unsaved on disk"]
+    }
+}
+
+test "a missing file that cannot be checked at launch comes back as a copy" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let file = "$docs/note.md"
+        put(file, "on disk")?
+        let d = open_insert(file, "unsaved ")?
+        std.sys.Fs.remove(file)?
+        let _ = crash(dir, d)?
+        std.sys.Fs.remove_tree(docs)?
+        put(docs, "a file where the folder was")?
+        assert shown(relaunch(dir)?) == ["copy of $file (file changed): unsaved on disk"]
+    }
+}
+
+test "a snapshot still binds after a restart renumbers the volume" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let snapshot = "$dir/${crash(dir, open_insert(file, "unsaved ")?)?}"
+        let s = stat(file)?
+        let renumbered = get(snapshot)?.replace(":${s.dev}:${s.inode}\n", ":${s.dev + 1}:${s.inode}\n")
+        assert renumbered != get(snapshot)?
+        put(snapshot, renumbered)?
+
+        let r = relaunch(dir)?
+        assert shown(r) == ["bound $file: unsaved on disk"]
+        let d = Doc.reopened(r.recovered[0])
+        d.insert("more ")
+        assert d.try_save() == "saved"
+        assert get(file)? == "more unsaved on disk"
+    }
+}
+
+/// Recovers the one snapshot in `dir`, types into it, writes it and crashes.
+fn edit_and_crash(dir: str) -> Option<CopyReason> needs { std.sys.Fs, std.sys.Clock, Sys, Volume, std.r#test.Asserts } fails { Failed } {
+    let store = RecoveryStore.new(dir)
+    defer RecoveryStore.close(move store)
+    let found = store.recover()?.recovered
+    assert found.len() == 1
+    let d = Doc.reopened(found[0])
+    d.insert("more ")
+    assert store.write(d.draft(found[0].slot))?
+    found[0].copy
+}
+
+test "a recovered copy stays a copy after another crash" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let _ = crash(dir, open_insert(file, "unsaved ")?)?
+        put(file, "edited elsewhere")?
+        assert edit_and_crash(dir)? == .Some(.FileChanged)
+        assert shown(relaunch(dir)?) == ["copy of $file (was a copy): more unsaved on disk"]
+    }
+}
+
+test "a recovered copy of a missing file stays a copy after another crash" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let _ = crash(dir, open_insert(file, "unsaved ")?)?
+        std.sys.Fs.remove(file)?
+        assert edit_and_crash(dir)? == .Some(.FileChanged)
+        assert !exists(file)
+        assert shown(relaunch(dir)?) == ["copy of $file (was a copy): more unsaved on disk"]
+    }
+}
+
+test "a recovered copy says it was a copy even when another snapshot binds" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let _ = crash(dir, open_insert(file, "bound ")?, 60)?
+        let _ = crash(dir, Doc { text: "copy", recovered_from: .Some(file.clone()), version: 1 }, 30)?
+        assert shown(relaunch(dir)?) == ["bound $file: bound on disk", "copy of $file (was a copy): copy"]
+    }
+}
+
+test "a running session keeps its snapshots and temps" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        {
+            let first = RecoveryStore.new(dir)
+            defer RecoveryStore.close(move first)
+            let slot = first.slot()
+            let d = Doc.edited("draft")
+            assert first.write(d.draft(slot))?
+            d.append(" more")
+            let temp = stage(first, d.draft(slot))?
+            assert relaunch(dir)?.recovered.is_empty()
+            assert commit(first, d.draft(slot), temp, .None)?
+            assert texts(dir)? == ["draft more"]
+        }
+        assert shown(relaunch(dir)?) == ["untitled: draft more"]
+    }
+}
+
+test "another process sees a session's lock as held until it ends" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let probe = [
+            "-c"
+            "import fcntl, sys\ntry: fcntl.flock(open(sys.argv[1]), fcntl.LOCK_SH | fcntl.LOCK_NB); print('free')\nexcept BlockingIOError: print('held')"
+        ]
+        let store = RecoveryStore.new(dir)
+        let lock = lock_file(dir, store.id)
+        {
+            defer RecoveryStore.close(move store)
+            assert store.write(Doc.edited("draft").draft(store.slot()))?
+            assert run("/usr/bin/python3", [p.clone() for p in probe], lock)? == "held"
+        }
+        assert run("/usr/bin/python3", [p.clone() for p in probe], lock)? == "free"
+    }
+}
+
+test "a session still taking its lock keeps its files" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        std.sys.Fs.create_dir(dir)?
+        let scanner = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move scanner)
+        {
+            let other = RecoveryStore.new(dir)
+            defer RecoveryStore.close(move other)
+            let staged = ".${other.id}$STAGED_LOCK_SUFFIX"
+            put("$dir/$staged", "")?
+
+            // The listing shows the other session's staged lock, then that session finishes locking and
+            // writes a snapshot, then the listing goes on.
+            let scan = Scan {}
+            look_at(scanner, mut scan, staged)
+            assert other.write(Doc.edited("draft").draft(other.slot()))?
+            for name in names(dir)? { look_at(scanner, mut scan, name) }
+            assert take(scanner, move scan).recovered.is_empty()
+            assert texts(dir)? == ["draft"]
+            assert exists(lock_file(dir, other.id))
+        }
+        assert shown(relaunch(dir)?) == ["untitled: draft"]
+    }
+}
+
+test "only the newest snapshot of a file binds to it" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let file = "$docs/doc.md"
+        put(file, "on disk")?
+        let link = t.join("link")?
+        std.sys.Fs.symlink(docs, link)?
+        let _ = crash(dir, open_insert(file, "oldest ")?, 90)?
+        let _ = crash(dir, open_insert("$link/doc.md", "newest ")?, 30)?
+        let _ = crash(dir, open_insert(file, "older ")?, 60)?
+        assert shown(relaunch(dir)?) == [
+            "copy of $file (newer snapshot): oldest on disk"
+            "copy of $file (newer snapshot): older on disk"
+            "bound $link/doc.md: newest on disk"
+        ]
+        assert get(file)? == "on disk"
+    }
+}
+
+/// Crashes with `text` typed into the file at `path`, which was deleted while it was open.
+fn crash_deleted(dir: str, path: str, text: str, age: i64) needs { std.sys.Fs, std.sys.Clock, Sys, Volume, std.r#test.Asserts } fails { std.sys.IoError, Failed } {
+    put(path, "")?
+    let d = open_insert(path, text)?
+    std.sys.Fs.remove(path)?
+    let _ = crash(dir, d, age)?
+}
+
+test "only the newest snapshot of a missing file binds to it however it was spelled" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let docs = t.join("docs")?
+        std.sys.Fs.create_dir(docs)?
+        let file = t.join("doc.md")?
+        crash_deleted(dir, "$docs/../doc.md", "older", 60)?
+        crash_deleted(dir, file, "newer", 30)?
+        assert shown(relaunch(dir)?) == ["copy of $docs/../doc.md (newer snapshot): older", "bound $file: newer"]
+        assert !exists(file)
+    }
+}
+
+test "only one snapshot of a missing file binds whatever case or normalization named it" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        for (a, b) in [("DOC.md", "doc.md"), ("cafe\u{301}.md", "caf\u{e9}.md")] {
+            let older = t.join(a)?
+            let newer = t.join(b)?
+            put(older, "")?
+            let one = exists(newer)
+            std.sys.Fs.remove(older)?
+            crash_deleted(dir, older, "older", 60)?
+            crash_deleted(dir, newer, "newer", 30)?
+            let first = if one { "copy of $older (newer snapshot): older" } else { "bound $older: older" }
+            assert shown(relaunch(dir)?) == [first, "bound $newer: newer"]
+            std.sys.Fs.remove_tree(dir)?
+        }
+    }
+}
+
+test "a newest snapshot whose file changed says so when an older one binds" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("doc.md")?
+        // One session made changes while the file was deleted, another after it came back. It was deleted
+        // again before launch.
+        crash_deleted(dir, file, "older", 60)?
+        put(file, "")?
+        let _ = crash(dir, open_insert(file, "newer")?, 30)?
+        std.sys.Fs.remove(file)?
+        assert shown(relaunch(dir)?) == ["bound $file: older", "copy of $file (file changed): newer"]
+    }
+}
+
+test "an older snapshot whose file changed says a newer one binds it" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let _ = crash(dir, open_insert(file, "older ")?, 60)?
+        put(file, "changed")?
+        let _ = crash(dir, open_insert(file, "newer ")?, 30)?
+        assert shown(relaunch(dir)?) == ["copy of $file (newer snapshot): older on disk", "bound $file: newer changed"]
+    }
+}
+
+test "a recovered window left unedited survives a deleted folder" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let _ = crash(dir, Doc.edited("crashed"))?
+        {
+            let store = RecoveryStore.new(dir)
+            defer RecoveryStore.close(move store)
+            assert store.recover()?.recovered.len() == 1
+            std.sys.Fs.remove_tree(dir)?
+            assert store.write(Doc.edited("other").draft(store.slot()))?
+            assert texts(dir)? == ["crashed", "other"]
+        }
+        assert relaunch(dir)?.recovered.len() == 2
+    }
+}
+
+test "a session that recovered and never wrote keeps what it took" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let dead_lock = lock_file(dir, session_of(crash(dir, Doc.edited("crashed"))?))
+        assert exists(dead_lock)
+        {
+            let first = RecoveryStore.new(dir)
+            defer RecoveryStore.close(move first)
+            assert first.recover()?.recovered.len() == 1
+            assert !exists(dead_lock)
+            assert relaunch(dir)?.recovered.is_empty()
+        }
+        assert shown(relaunch(dir)?) == ["untitled: crashed"]
+    }
+}
+
+test "a snapshot that cannot be moved is skipped and the rest still come back" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let _ = crash(dir, Doc.edited("first"), 60)?
+        let left = crash(dir, Doc.edited("second"), 30)?
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        // The second snapshot's new name is taken by a folder, so its rename fails.
+        std.sys.Fs.create_dir(snapshot_file(store, Slot { at: 1 }))?
+        let r = store.recover()?
+        assert shown(r) == ["untitled: first"]
+        assert r.skipped == 1
+        assert exists("$dir/$left")
+    }
+}
+
+test "a snapshot that cannot be locked now stays for a later recover" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let left = crash(dir, Doc.edited("draft"))?
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        // A folder where the session stages its lock, so locking fails.
+        let staged = "$dir/.${store.id}$STAGED_LOCK_SUFFIX"
+        std.sys.Fs.create_dir(staged)?
+        let r = store.recover()?
+        assert r.recovered.is_empty() && r.skipped == 1
+        assert exists("$dir/$left")
+
+        std.sys.Fs.remove_tree(staged)?
+        let again = store.recover()?
+        assert shown(again) == ["untitled: draft"]
+        assert again.skipped == 0
+    }
+}
+
+test "a newer snapshot left on disk does not unbind the older one" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let _ = crash(dir, open_insert(file, "older ")?, 60)?
+        let _ = crash(dir, open_insert(file, "newer ")?, 30)?
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        std.sys.Fs.create_dir(snapshot_file(store, Slot { at: 1 }))?
+        let r = store.recover()?
+        assert shown(r) == ["bound $file: older on disk"]
+        assert r.skipped == 1
+    }
+}
+
+test "two launches at once bind one window to the file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let older = crash(dir, open_insert(file, "older ")?, 60)?
+        let newer = crash(dir, open_insert(file, "newer ")?, 30)?
+        let first = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move first)
+        let second = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move second)
+
+        // The first lists and reads both snapshots. Before it moves either, the second takes the newer one,
+        // as if it listed once the first had moved the older one. The first then finds the newer one gone.
+        let first_scan = Scan {}
+        look_at(first, mut first_scan, older)
+        look_at(first, mut first_scan, newer)
+        let second_scan = Scan {}
+        look_at(second, mut second_scan, newer)
+        let theirs = take(second, move second_scan)
+        let mine = take(first, move first_scan)
+        assert shown(mine) == ["copy of $file (newer snapshot): older on disk"]
+        assert shown(theirs) == ["bound $file: newer on disk"]
+        assert mine.skipped == 0 && theirs.skipped == 0
+
+        // A third that listed both before they were taken finds them gone.
+        let third = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move third)
+        let late = Scan {}
+        look_at(third, mut late, older)
+        look_at(third, mut late, newer)
+        let nothing = take(third, move late)
+        assert nothing.recovered.is_empty() && nothing.skipped == 0
+    }
+}
+
+test "two launches checking one crashed session at once bind one window to the file" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let file = t.join("note.md")?
+        put(file, "on disk")?
+        let older = crash(dir, open_insert(file, "older ")?, 60)?
+        let newer = crash(dir, open_insert(file, "newer ")?, 30)?
+        let first = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move first)
+        let scan = Scan {}
+        look_at(first, mut scan, older)
+        {
+            // Another launch holds the newer session's lock for its own check, exactly when the first checks it.
+            let probe = std.sys.Fs.open(lock_file(dir, session_of(newer)), .Read)?
+            defer std.sys.Fs.close_quiet(move probe)
+            std.sys.Fs.lock(probe, .SharedNonBlocking)?
+            look_at(first, mut scan, newer)
+        }
+        let r = take(first, move scan)
+        assert shown(r) == ["copy of $file (newer snapshot): older on disk", "bound $file: newer on disk"]
+        assert r.skipped == 0
+        let late = relaunch(dir)?
+        assert late.recovered.is_empty() && late.skipped == 0
+    }
+}
+
+test "a snapshot that cannot be read is skipped and stays for a later launch" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let _ = crash(dir, Doc.edited("first"), 60)?
+        let unreadable = "$dir/${crash(dir, Doc.edited("second"), 30)?}"
+        chmod("000", unreadable)?
+        let r = relaunch(dir)?
+        assert shown(r) == ["untitled: first"]
+        assert r.skipped == 1
+        chmod("600", unreadable)?
+        assert shown(relaunch(dir)?) == ["untitled: first", "untitled: second"]
+    }
+}
+
+test "a session whose lock cannot be opened is left alone and counted" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let first = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move first)
+        for text in ["one", "two", "three"] { assert first.write(Doc.edited(text).draft(first.slot()))? }
+        let temp = "$dir/.${first.id}.0.99$TEMP_SUFFIX"
+        put(temp, "half written")?
+        let lock = lock_file(dir, first.id)
+        chmod("000", lock)?
+        let r = relaunch(dir)?
+        chmod("600", lock)?
+        assert r.recovered.is_empty() && r.skipped == 3
+        assert exists(lock) && exists(temp)
+        assert texts(dir)? == ["one", "three", "two"]
+    }
+}
+
+test "a listing that stops partway leaves the rest for later" {
+    provide { std.sys.Host, Sys, Volume.Live } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = "${t.path()}/recovery"
+        let seen = crash(dir, Doc.edited("seen"), 60)?
+        let unseen = crash(dir, Doc.edited("unseen"), 30)?
+        let store = RecoveryStore.new(dir)
+        defer RecoveryStore.close(move store)
+        let scan = Scan { incomplete: true }
+        look_at(store, mut scan, seen)
+        let r = take(store, move scan)
+        assert r.incomplete && r.skipped == 0
+        assert shown(r) == ["untitled: seen"]
+        assert exists("$dir/$unseen")
+        let later = relaunch(dir)?
+        assert shown(later) == ["untitled: unseen"] && !later.incomplete
+    }
+}

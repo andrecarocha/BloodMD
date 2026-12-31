@@ -125,3 +125,95 @@ fn chmod(arg: str, path: str) needs { std.sys.Process } fails { std.sys.IoError,
 fn allow_acl(entry: str, path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let _ = run("/bin/chmod", ["+a", entry.clone()], path)?
 }
+
+fn Doc.draft(d: Doc, slot: Slot) -> Draft {
+    Draft {
+        slot
+        version: d.version
+        text: d.text.clone()
+        path: d.path.clone()
+        recovered_from: d.recovered_from.clone()
+        stamp: d.stamp
+    }
+}
+
+/// The document the app would reopen for `r`.
+fn Doc.reopened(r: Recovered) -> Doc {
+    Doc { text: r.text.clone(), path: r.path.clone(), recovered_from: r.recovered_from.clone(), stamp: r.stamp, version: r.version }
+}
+
+fn open_insert(path: str, text: str) -> Doc needs { std.sys.Fs, Sys } fails { Failed } {
+    let d = Doc.open(path)?
+    d.insert(text)
+    d
+}
+
+/// Runs a session that writes a snapshot of `d`, dated `age` seconds ago, and crashes. Returns the
+/// snapshot's name.
+fn crash(dir: str, d: Doc, age: i64 = 0) -> str needs { std.sys.Fs, std.sys.Clock, Sys, Volume, std.r#test.Asserts } fails { std.sys.IoError, Failed } {
+    let store = RecoveryStore.new(dir)
+    defer RecoveryStore.close(move store)
+    let slot = store.slot()
+    assert store.write(d.draft(slot))?
+    let file = snapshot_file(store, slot)
+    set_modified(file, std.sys.Clock.wall().ns - age * 1_000_000_000)?
+    std.path.file_name(file) ?? ""
+}
+
+/// Everything the next launch finds. That launch then ends too.
+fn relaunch(dir: str) -> Recovery needs { std.sys.Fs, std.sys.Clock, Sys, Volume } fails { Failed } {
+    let store = RecoveryStore.new(dir)
+    defer RecoveryStore.close(move store)
+    store.recover()?
+}
+
+/// Each recovered document in one line: "bound <path>: <text>", "copy of <path> (<why>): <text>" or
+/// "untitled: <text>".
+fn shown(r: Recovery) -> Vec<str> { [line(x) for x in r.recovered] }
+
+fn line(r: Recovered) -> str {
+    match (r.path, r.recovered_from, r.copy) {
+        (.Some(p), .None, .None) => "bound $p: ${r.text}"
+        (.None, .Some(p), .Some(why)) => "copy of $p (${reason(why)}): ${r.text}"
+        (.None, .None, .None) => "untitled: ${r.text}"
+        _ => "contradictory: ${r.text}"
+    }
+}
+
+fn reason(why: CopyReason) -> str {
+    match why {
+        .FileChanged => "file changed"
+        .NewerSnapshot => "newer snapshot"
+        .WasCopy => "was a copy"
+    }
+}
+
+/// The text of every snapshot in `dir`, sorted, whichever session owns it: what the folder would
+/// give back if every BloodMD died now.
+fn texts(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for name in names(dir)? {
+        if name.starts_with(".") || !name.ends_with(SUFFIX) { continue }
+        let e = std.sys.Fs.lstat("$dir/$name")?
+        if !(e.kind is .File) { continue }
+        if decode(std.sys.Fs.read("$dir/$name")?.view_of()) is .Some(s) { out.push(s.text.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// The folder's entries, sorted, leaving out session locks.
+fn unlocked_names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = [n.clone() for n in names(dir)? if !n.ends_with(LOCK_SUFFIX)]
+    out.sort()
+    out
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError => false
+    }
+}

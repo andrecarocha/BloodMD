@@ -3,7 +3,7 @@
 Package {
     name: "files"
     caps: [.Fs, .Env, .Clock]
-    test_caps: [.Process]
+    test_caps: [.Process, .Scheduler]
     ffi: Ffi {
         symbols: ["bloodmd_files_*"]
         macos: Link {

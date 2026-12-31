@@ -1,0 +1,125 @@
+namespace files
+
+test "a missing file named relative to the working folder has the key of its full path" {
+    provide { std.sys.Host, Sys } {
+        let here = std.sys.Fs.resolve(".")?
+        assert FileKey.of("bloodmd-missing.md") == FileKey.of("$here/bloodmd-missing.md")
+    }
+}
+
+test "every spelling of an existing file has one key" {
+    provide { std.sys.Host, Sys } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path()
+        std.sys.Fs.create_dir("$dir/sub")?
+        std.sys.Fs.symlink("$dir/sub", "$dir/link")?
+        put("$dir/sub/doc.md", "")?
+        let key = FileKey.of("$dir/sub/doc.md")
+        assert FileKey.of("$dir/link/doc.md") == key
+        assert FileKey.of("$dir/sub/../sub/doc.md") == key
+        assert FileKey.of("$dir/sub/other.md") != key
+    }
+}
+
+priv fn folded(name: str, ignores: u32) -> str needs { Sys } { fold(name, ignores).unwrap_or("not folded") }
+
+test "a volume that tells case apart still matches normalization" {
+    provide { Sys } {
+        assert folded("cafe\u{301}.md", 1) == folded("caf\u{e9}.md", 1)
+        assert folded("DOC.md", 1) != folded("doc.md", 1)
+    }
+}
+
+test "a volume that ignores case matches it along with normalization" {
+    provide { Sys } {
+        for ignores in [2u32, 3u32] {
+            assert folded("CAFE\u{301}.MD", ignores) == folded("caf\u{e9}.md", ignores)
+        }
+        assert folded("a\u{200d}b.md", 2) != folded("ab.md", 2)
+    }
+}
+
+test "hfs skips only its invisible characters" {
+    provide { Sys } {
+        for skipped in ["\u{200c}", "\u{200f}", "\u{202a}", "\u{202e}", "\u{206a}", "\u{206f}", "\u{feff}"] {
+            assert folded("A${skipped}B.md", 3) == folded("ab.md", 3)
+        }
+        for kept in ["\u{200b}", "\u{2010}", "\u{2029}", "\u{202f}", "\u{2069}", "\u{2070}", "\u{fefe}"] {
+            assert folded("a${kept}b.md", 3) != folded("ab.md", 3)
+        }
+    }
+}
+
+test "missing names on a volume that tells case apart stay apart" {
+    provide { std.sys.Host, Sys } {
+        // devfs tells case apart and is on every Mac.
+        assert FileKey.of("/dev/bloodmd-missing") != FileKey.of("/dev/BLOODMD-MISSING")
+    }
+}
+
+/// Checks, for names that some volumes take for one file, that the keys agree with the volume about
+/// files that exist, are missing, or exist under one of the two names.
+priv fn agree(volume: str, missing_exact: bool) needs { std.sys.Fs, Sys, std.r#test.Asserts } fails { std.sys.IoError } {
+    let pairs = [
+        ("DOC.md", "doc.md")
+        ("cafe\u{301}.md", "caf\u{e9}.md")
+        ("Stra\u{df}e.md", "strasse.md")
+        ("\u{b5}.md", "\u{3bc}.md")
+        ("ab.md", "a\u{200d}b.md")
+        ("ab.md", "a\u{feff}b.md")
+    ]
+    for i in 0..pairs.len() {
+        let (a, b) = pairs[i]
+        let dir = "$volume/pair-$i"
+        std.sys.Fs.create_dir(dir)?
+        let first = "$dir/$a"
+        let second = "$dir/$b"
+
+        let missing_same = FileKey.of(first) == FileKey.of(second)
+        put(second, "")?
+        let one = exists(first)
+        assert (FileKey.of(first) == FileKey.of(second)) == one
+        // HFS+ folds fewer characters than CoreFoundation, so there a shared key is allowed for two
+        // missing names the volume keeps apart.
+        assert missing_same == one || (!missing_exact && missing_same)
+        if !one {
+            put(first, "")?
+            assert FileKey.of(first) != FileKey.of(second)
+        }
+    }
+}
+
+test "keys agree with the startup volume about which names are one file" {
+    provide { std.sys.Host, Sys } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        agree(t.path(), true)?
+    }
+}
+
+fn agree_on(format: str, missing_exact: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Process, Sys, std.r#test.Asserts } fails { std.sys.IoError, std.sys.Nonzero } {
+    let t = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move t)
+    let volume = mount_new(t.path(), ["-size", "20m", "-fs", format.clone()])?
+    defer unmount(volume)
+    agree(volume, missing_exact)?
+}
+
+@tag("volumes")
+@timeout(ms: 60000)
+test "keys agree with case-sensitive apfs about which names are one file" {
+    provide { std.sys.Host, Sys } { agree_on("Case-sensitive APFS", true)? }
+}
+
+@tag("volumes")
+@timeout(ms: 60000)
+test "keys agree with hfs about which names are one file" {
+    provide { std.sys.Host, Sys } { agree_on("HFS+", false)? }
+}
+
+@tag("volumes")
+@timeout(ms: 60000)
+test "keys agree with case-sensitive hfs about which names are one file" {
+    provide { std.sys.Host, Sys } { agree_on("Case-sensitive HFS+", true)? }
+}
