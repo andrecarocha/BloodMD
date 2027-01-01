@@ -503,6 +503,9 @@ pub fn GridRow.shift(g: GridRow, col: u64) -> f32 {
     }
 }
 
+/// Where a cell's text starts, from the left of the row.
+pub fn GridRow.text_x(g: GridRow, col: u64) -> f32 { g.columns[col].0 + CELL_PAD_X + g.shift(col) }
+
 /// Buffer offset for a click at a point relative to the row: the matching place in the cell's
 /// source when it has no markup, otherwise the start of its text.
 priv fn GridRow.hit(g: GridRow, x: f32, y: f32) -> u64 {
@@ -510,7 +513,7 @@ priv fn GridRow.hit(g: GridRow, x: f32, y: f32) -> u64 {
     while col + 1 < g.cells.len() && x >= g.columns[col].0 + g.columns[col].1 { col += 1 }
     let c = g.cells[col]
     if !c.plain { return c.source.start }
-    let at = c.shaped.layout.hit(x - g.columns[col].0 - CELL_PAD_X - g.shift(col), y - CELL_PAD_Y)
+    let at = c.shaped.layout.hit(x - g.text_x(col), y - CELL_PAD_Y)
     c.source.start + std.num.min(at, c.source.len())
 }
 
@@ -653,12 +656,12 @@ pub fn Editor.task_at(e: Editor, px: f32, py: f32) -> Option<core.Range> {
     for l in e.frame.lines {
         if py < l.y || py >= l.y + l.height { continue }
         if l.body is .Text { shaped, map: .Some(m), task: .Some(t) } {
-            let (x0, y0) = shaped.layout.caret(m.to_display(t.start))
-            let (x1, _) = shaped.layout.caret(m.to_display(t.end))
-            let x = px - e.frame.x
-            let y = py - l.y
-            if x >= x0 && x < x1 && y >= y0 && y < y0 + shaped.layout.row_height {
-                return .Some(core.Range { start: l.range.start + t.start, end: l.range.start + t.end })
+            let h = shaped.layout.row_height
+            for (row, x, w) in shaped.layout.band(m.to_display(t.start), m.to_display(t.end), e.frame.wrap, 0.0) {
+                let (dx, dy) = (px - e.frame.x - x, py - l.y - row.to_f32() * h)
+                if dx >= 0.0 && dx < w && dy >= 0.0 && dy < h {
+                    return .Some(core.Range { start: l.range.start + t.start, end: l.range.start + t.end })
+                }
             }
         }
     }

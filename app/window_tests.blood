@@ -215,6 +215,28 @@ test "a right-to-left query is as wide as its letters, with the caret on the lef
         let _ = run(mut w, .Find)
         write(mut w, "שלום")
         assert w.query_w == 52.0 && w.query_end == 0.0
+        // Composed letters are underlined where they stand: after English, at the left of their word.
+        write(mut w, " ab ")
+        w.compose("גד", 4, 0)
+        w.layout()
+        assert w.query_marked == [(0.0, 26.0)]
+    }
+}
+
+test "a click on a right-to-left task's box ticks it" {
+    provide { Measure.Both } {
+        let w = formatted("top\n\n- [ ] משימה")
+        for l in w.editor.frame.lines {
+            if l.body is .Text { shaped, map: .Some(m), task: .Some(t) } {
+                let strips = shaped.layout.band(m.to_display(t.start), m.to_display(t.end), 1000.0, 0.0)
+                assert strips.len() == 1 && strips[0].1 > 0.0
+                let (x, y) = (SIDEBAR_W + w.editor.frame.x + strips[0].1 + 1.0, TITLEBAR_H + l.y + l.height / 2.0)
+                w.mouse_down(x, y, 1, false, 0)
+                w.mouse_up(x, y, 0)
+                break
+            }
+        }
+        assert text_of(w) == "top\n\n- [x] משימה"
     }
 }
 
@@ -556,6 +578,6 @@ test "text being composed is not searched for, and is measured for its underline
         write(mut w, "ab")
         w.compose("c", 1, 0)
         w.layout()
-        assert w.find.query == "abc" && w.editor.find_count() == 2 && w.marked_w == 13.0
+        assert w.find.query == "abc" && w.editor.find_count() == 2 && w.query_marked == [(26.0, 13.0)]
     }
 }

@@ -36,6 +36,11 @@ the tests use a fixed-width font, so clicks, wrapping and scrolling are tested w
 
 Lines that did not change since the last frame keep their layout, because measuring is the slow part.
 
+A line with Hebrew, Arabic or another right-to-left script goes through `bidi.blood`. It orders the line
+by the Unicode rules in `ui.tokens`, plus the rule for bracket pairs that `ui` leaves out. Explicit
+direction controls are ignored. Joined letters that differ only in colour are drawn whole, once per
+colour, each through a clipped box. Those boxes come last, because `ui` drops what is painted after one.
+
 ## The event loop
 
 `App.update` handles a message and never blocks. Work that needs AppKit or the disk is queued in

@@ -66,7 +66,7 @@ pub struct Win {
     pub query_end: f32 = 0.0
     pub count_w: f32 = 0.0
     /// Width of the part of the query being composed.
-    pub marked_w: f32 = 0.0
+    pub query_marked: Vec<(f32, f32)> = []
     pub words: Option<core.Stats> = .None
     counted: Option<u64> = .None
     /// The version `count_at` was set for.
@@ -147,9 +147,9 @@ pub fn Win.spot_at(w: Win, x: f32, y: f32) -> Spot {
 
 // Layout
 
-/// Measures the chrome's text and lays out the visible lines.
 priv fn regular(size: f32) -> Face { Face { slot: ui.FACE_REGULAR, size } }
 
+/// Measures the chrome's text and lays out the visible lines.
 pub fn Win.layout(mut w: Win) needs { Measure } {
     if w.source_w == 0.0 {
         w.source_w = width_of("Source", regular(12.0))
@@ -159,7 +159,7 @@ pub fn Win.layout(mut w: Win) needs { Measure } {
         let line = lay_line(w.find.query, [FaceRun { len: w.find.query.len(), face: regular(13.0) }], std.f32.MAX, 16.25)
         w.query_w = line.width()
         w.query_end = line.caret(w.find.query.len()).0
-        w.marked_w = w.query_w - width_of(w.find.committed(), regular(13.0))
+        w.query_marked = [(x, strip) for (_, x, strip) in line.band(w.find.committed().len(), w.find.query.len(), 0.0, 0.0)]
         w.count_w = width_of(w.editor.find_label(), regular(12.0))
     }
     let shown = std.num.max<f32>(w.h - w.top() - STATUS_H - OUTLINE_TOP, 0.0)

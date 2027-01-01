@@ -1,0 +1,277 @@
+/// Lays out lines that hold right-to-left text, by the Unicode bidirectional rules `ui` implements.
+/// Text of one direction and face is measured once, whole, so its letters join as they will be drawn.
+namespace bloodmd
+
+/// Makes text with no letter of its own run right to left.
+priv const RIGHT_TO_LEFT_MARK: str = "\u{200F}"
+
+/// The direction of the first letter in `text`, which decides that of the line: `.Some(true)` is
+/// right to left.
+priv fn direction(text: str) -> Option<bool> {
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let class = ui.tokens.bidi_class(d.c)
+        if class == ui.tokens.BIDI_L { return .Some(false) }
+        if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL { return .Some(true) }
+        i += d.len
+    }
+    .None
+}
+
+/// Whether any of `text` can run right to left or change the order of what is around it.
+priv fn has_right_to_left(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        // Every such character starts with a byte from 0xD6 up.
+        if text.byte(i) < 0xD6 { i += 1; continue }
+        let d = std.text.decode_char(text, i)
+        let class = ui.tokens.bidi_class(d.c)
+        if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL || class == ui.tokens.BIDI_AN { return true }
+        i += d.len
+    }
+    false
+}
+
+/// The packed class of the grapheme `text[from..to]`.
+priv fn class_of(text: str, from: u64, to: u64) -> u8 {
+    let c = ui.tokens.BidiCluster.new()
+    let i = from
+    while i < to {
+        let d = std.text.decode_char(text, i)
+        c.push(d.c)
+        i += d.len
+    }
+    c.finish()
+}
+
+/// Gives both brackets of a pair one direction, which `ui` leaves out: the line's if anything inside
+/// runs that way, otherwise that of the text before them (rule N0).
+priv fn pair_brackets(text: str, starts: Vec<u64>, mut classes: Vec<u8>, base: bool) {
+    let n = classes.len()
+    // Where each opening bracket closes, and how many graphemes before each one run either way.
+    let closes: Vec<u64> = Vec.filled(n, 0)
+    let counts: Vec<(u64, u64)> = [(0, 0)]
+    let open: Vec<(u8, u64)> = []
+    // Whether the last letter up to each grapheme runs right to left.
+    let letters_left: Vec<bool> = []
+    let found = false
+    let letter = base
+    for i in 0..n {
+        let class = classes[i] & 0x7F
+        let runs_left: Option<bool> = if class == ui.tokens.BIDI_L { .Some(false) }
+            else if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL || class == ui.tokens.BIDI_AN { .Some(true) }
+            else if class == ui.tokens.BIDI_EN { .Some(letter) }
+            else { .None }
+        if runs_left is .Some(left) { if class != ui.tokens.BIDI_AN { letter = left } }
+        letters_left.push(letter)
+        let (l, r) = counts[i]
+        counts.push(if runs_left == .Some(true) { (l, r + 1) } else if runs_left == .Some(false) { (l + 1, r) } else { (l, r) })
+        // Unicode gives up on brackets nested this deep.
+        if open.len() == 63 { continue }
+        match text.byte(starts[i]) {
+            '(' => open.push((')', i))
+            '[' => open.push((']', i))
+            '{' => open.push(('}', i))
+            ')' | ']' | '}' => {
+                let k = open.len()
+                while k > 0 && open[k - 1].0 != text.byte(starts[i]) { k -= 1 }
+                if k > 0 { closes[open[k - 1].1] = i; open.truncate(k - 1); found = true }
+            }
+            _ => {}
+        }
+    }
+    if !found { return }
+    let before = base
+    // Whether the last letter runs left to right and a bracket that doesn't stands after it. The
+    // bracket would hide that letter from the numbers that follow it.
+    let hidden = false
+    let fixed: Vec<Option<bool>> = Vec.filled(n, .None)
+    for i in 0..n {
+        if closes[i] > 0 {
+            let l = counts[closes[i]].0 > counts[i].0
+            let r = counts[closes[i]].1 > counts[i].1
+            if l || r {
+                let to = if if base { r } else { l } { base } else { before }
+                fixed[i] = .Some(to)
+                fixed[closes[i]] = .Some(to)
+            }
+        }
+        if fixed[i] is .Some(to) {
+            classes[i] = if to { ui.tokens.BIDI_R } else { ui.tokens.BIDI_L }
+            before = to
+            if to && !letters_left[i] { hidden = true }
+        } else if hidden && classes[i] & 0x7F == ui.tokens.BIDI_EN {
+            classes[i] = ui.tokens.BIDI_L
+            before = false
+            // Signs such as $ and % go with the number.
+            let k = i
+            while k > 0 && classes[k - 1] & 0x7F == ui.tokens.BIDI_ET { k -= 1; classes[k] = ui.tokens.BIDI_L }
+            let k = i + 1
+            while k < n && classes[k] & 0x7F == ui.tokens.BIDI_ET { classes[k] = ui.tokens.BIDI_L; k += 1 }
+        } else if counts[i + 1] != counts[i] {
+            before = counts[i + 1].1 > counts[i].1
+            hidden = false
+        }
+    }
+}
+
+/// Splits `from..to` where `same` says neighbours differ, in the order they stand from the left.
+priv fn split(from: u64, to: u64, right_to_left: bool, same: |u64, u64| -> bool) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let a = from
+    for i in from + 1..to + 1 {
+        if i == to || !same(i - 1, i) { out.push((a, i)); a = i }
+    }
+    if right_to_left { out.reverse() }
+    out
+}
+
+/// `lay_line` for text that holds right-to-left letters.
+priv fn lay_mixed(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> LineLayout needs { Measure } {
+    let bytes = std.bytes.of_str(text)
+    let n = bytes.len()
+    let base = direction(text) == .Some(true)
+    // Each grapheme's start, run and level. An odd level runs right to left.
+    let starts: Vec<u64> = []
+    let run_of: Vec<u64> = []
+    let levels: Vec<u8> = []
+    let from: u64 = 0
+    for ix in 0..runs.len() {
+        let end = std.num.min(from + runs[ix].len, n)
+        if end > from {
+            let stops = grapheme_stops(bytes[from..end].to_vec())
+            for i in 0..stops.len() - 1 {
+                starts.push(from + stops[i])
+                run_of.push(ix)
+                levels.push(class_of(text, from + stops[i], from + stops[i + 1]))
+            }
+        }
+        from = end
+    }
+    let count = starts.len()
+    starts.push(n)
+    pair_brackets(text, starts, mut levels, base)
+    ui.tokens.bidi_resolve_implicit_in_place(mut levels, base)
+
+    // How far along the line each byte is, in reading order.
+    let along: Vec<f32> = Vec.filled(n + 1, 0.0)
+    let total: f32 = 0.0
+    for (a, b) in split(0, count, false, { i, j => levels[i] == levels[j] && runs[run_of[i]].face == runs[run_of[j]].face }) {
+        let part = text[starts[a]..starts[b]]
+        let odd = levels[a] % 2 == 1
+        let mark = if odd && direction(part) is .None { RIGHT_TO_LEFT_MARK } else { "" }
+        let xs: Vec<f32> = []
+        Measure.offsets(std.bytes.of_str("$mark$part"), runs[run_of[a]].face, [mark.len() + starts[i] - starts[a] for i in a..b + 1], mut xs)
+        let (lo, hi) = bounds(xs)
+        for i in a..b {
+            let x = total + if odd { hi - xs[i - a] } else { xs[i - a] - lo }
+            for k in starts[i]..starts[i + 1] { along[k] = x }
+        }
+        total += hi - lo
+        along[starts[b]] = total
+    }
+
+    let rows = wrap_rows(text, starts[0..count], along, wrap)
+    let xs: Vec<f32> = Vec.filled(n + 1, 0.0)
+    let ends: Vec<f32> = []
+    let pieces: Vec<Piece> = []
+    let first: u64 = 0
+    for r in 0..rows.len() {
+        let last = first
+        while last < count && starts[last] < rows[r].end { last += 1 }
+        let shown = levels[first..last].to_vec()
+        // Spaces at the end of a row go with the line.
+        let i = shown.len()
+        while i > 0 && is_space(bytes[starts[first + i - 1]]) { i -= 1; shown[i] = if base { 1 } else { 0 } }
+        let order: Vec<ui.tokens.BidiRun> = []
+        ui.tokens.bidi_coalesce_and_reorder(shown, mut order)
+        let x: f32 = 0.0
+        for v in order {
+            let odd = v.is_rtl()
+            let from = first + v.start
+            for (a, b) in split(from, from + v.len, odd, { i, j => runs[run_of[i]].face == runs[run_of[j]].face }) {
+                // Letters of one face join across runs, so every run in it draws the whole and shows its part.
+                // CoreText hangs the spaces that end right-to-left text off its left side.
+                let end = b
+                while odd && end > a && is_space(bytes[starts[end - 1]]) { end -= 1 }
+                let shape = Glyphs {
+                    start: starts[a]
+                    end: starts[end]
+                    x: x + along[starts[b]] - along[starts[end]]
+                    mark: odd && direction(text[starts[a]..starts[end]]) is .None
+                    cut: false
+                }
+                let parts = split(a, b, odd, { i, j => run_of[i] == run_of[j] })
+                let joined = odd && parts.len() > 1
+                for (c, d) in parts {
+                    let (start, end) = (starts[c], starts[d])
+                    let w = along[end] - along[start]
+                    let glyphs = if joined { Glyphs { cut: true, ..shape } } else if odd { shape } else { Glyphs { start, end, x, mark: false, cut: false } }
+                    pieces.push(Piece { start, end, row: r, run: run_of[c], x, w, reversed: odd, glyphs })
+                    for k in start..end { xs[k] = x + if odd { along[end] - along[k] } else { along[k] - along[start] } }
+                    x += w
+                }
+            }
+        }
+        ends.push(x)
+        first = last
+    }
+    xs[n] = if base { 0.0 } else { ends[rows.len() - 1] }
+    LineLayout { rows, pieces, faces: [r.face for r in runs], row_height, xs, ends, mixed: .Some(Mixed { right_to_left: base, along }) }
+}
+
+/// The nearest caret position on row `r`: before or after the grapheme under `x`, whichever side is
+/// closer.
+pub fn LineLayout.hit_mixed(l: LineLayout, m: Mixed, x: f32, r: u64) -> u64 {
+    let row = l.rows[r]
+    let is_last = r + 1 == l.rows.len()
+    if is_last && if m.right_to_left { x < 0.0 } else { x > l.ends[r] } { return row.end }
+    let at = std.num.clamp<f32>(x, 0.0, l.ends[r])
+    let best = row.start
+    let best_d = std.f32.MAX
+    for p in l.pieces {
+        if p.row != r || at < p.x || at > p.x + p.w { continue }
+        let a = p.start
+        while a < p.end {
+            let b = a + 1
+            while b < p.end && m.along[b] == m.along[a] { b += 1 }
+            let w = m.along[b] - m.along[a]
+            let lead = (at - l.xs[a]).abs()
+            let far = (w - lead).abs()
+            if lead <= w && lead <= far && lead <= best_d { best = a; best_d = lead }
+            // The end of a wrapped row is the start of the next one.
+            else if lead <= w && far < best_d { best = if b == row.end && !is_last { a } else { b }; best_d = far }
+            a = b
+        }
+    }
+    best
+}
+
+/// `band` for a line with right-to-left text, where one stretch of it can stand in several places.
+pub fn LineLayout.band_mixed(l: LineLayout, m: Mixed, from: u64, to: u64, wrap: f32, tail: f32) -> Vec<(u64, f32, f32)> {
+    let out: Vec<(u64, f32, f32)> = []
+    let first = l.row_of(from)
+    let last = l.row_of(to)
+    if last > first && l.rows[last].start == to { last -= 1 }
+    for r in first..last + 1 {
+        // The line goes on past the end of the row: on the right, or on the left if it runs that way.
+        let more = if r == last { tail } else if m.right_to_left { 0.0 } else { std.num.max<f32>(wrap - l.ends[r], 0.0) }
+        let strips: Vec<(f32, f32)> = []
+        if m.right_to_left { strips.push((-more, more)) }
+        for p in l.pieces {
+            let (a, b) = (std.num.max(p.start, from), std.num.min(p.end, to))
+            if p.row != r || a >= b { continue }
+            let before = if p.reversed { m.along[p.end] - m.along[b] } else { m.along[a] - m.along[p.start] }
+            strips.push((p.x + before, m.along[b] - m.along[a]))
+        }
+        if !m.right_to_left { strips.push((l.ends[r], more)) }
+        for (x, w) in strips {
+            if w <= 0.0 { continue }
+            let n = out.len()
+            let touches = n > 0 && out[n - 1].0 == r && x - (out[n - 1].1 + out[n - 1].2) < 0.01
+            if touches { out[n - 1].2 += w } else { out.push((r, x, w)) }
+        }
+    }
+    out
+}
