@@ -180,6 +180,7 @@ test "letters, numbers and punctuation of both directions stand in reading order
             (["אב [x] 10:30 - 5%"], "10:30 - 5% ]x[ בא"),
             (["a ٣٤ ٥٦ b"], "a ٥٦ ٣٤ b"),
             // As CoreText orders them.
+            (["ab (אב) [גד]"], "ab (בא) [דג]"),
             (["مر 10:30 دو"], "ود 10:30 رم"),
             (["مر (10-20) دو"], "ود )20-10( رم"),
             (["مر (5%) دو"], "ود )%5( رم"),
@@ -238,9 +239,23 @@ layer Measure.Short: Measure {
 test "long right-to-left text is measured in short stretches and keeps every letter" {
     provide { Measure.Short } {
         let (_, l) = mixed(["שלום עולם ".repeat(200)], std.f32.MAX)
-        assert l.pieces.len() == 1
         assert l.pieces.len() == 1 && l.width() == 20000.0
         for k in [0u64, 57, 190] { assert l.caret(k * 18).0 == 20000.0 - k.to_f32() * 100.0 }
+    }
+}
+
+/// `Measure.Both` where a stretch is a letter wider than its text, as joined letters change when cut.
+layer Measure.Joined: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Both } { Measure.offsets(text, face, stops, mut out) }
+        out[0] += face.size
+    }
+}
+
+test "a right-to-left word is measured whole across its looks" {
+    provide { Measure.Joined } {
+        let (_, l) = mixed(["ال", "سلام"], 1000.0)
+        assert l.width() == 70.0
     }
 }
 

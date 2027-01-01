@@ -220,6 +220,7 @@ test "a right-to-left query is as wide as its letters, with the caret on the lef
         w.compose("גד", 4, 0)
         w.layout()
         assert w.query_marked == [(0.0, 26.0)]
+        assert w.query_pieces.len() > 0 && w.query_pieces[0].x == 0.0
     }
 }
 

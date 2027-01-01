@@ -73,4 +73,5 @@ Two threads help the window thread:
 - `ui` doesn't tell the app which text an input method wants replaced, so holding a key repeats it
   instead of offering accents.
 - One line of hundreds of kilobytes is slow to type in, because the whole line is measured again.
+- Scrolling such a line with find open is slow if it holds right-to-left text and thousands of matches.
 - `ui` cancels a logout while BloodMD asks about unsaved documents. Log out again afterwards.
