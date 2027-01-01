@@ -55,3 +55,8 @@ blood lint
 | Undo / Redo | ⌘Z / ⇧⌘Z |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code fits together.
+
+## License
+
+[Apache 2.0](LICENSE). Code and data from other projects keep their own licenses, named in the files
+that hold them.
