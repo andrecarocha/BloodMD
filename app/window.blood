@@ -62,6 +62,7 @@ pub struct Win {
     pub source_w: f32 = 0.0
     pub formatted_w: f32 = 0.0
     pub query_w: f32 = 0.0
+    pub query_pieces: Vec<Piece> = []
     /// Where the caret after the query stands: at its left when it runs right to left.
     pub query_end: f32 = 0.0
     pub count_w: f32 = 0.0
@@ -158,6 +159,7 @@ pub fn Win.layout(mut w: Win) needs { Measure } {
     if w.find.open {
         let line = lay_line(w.find.query, [FaceRun { len: w.find.query.len(), face: regular(13.0) }], std.f32.MAX, 16.25)
         w.query_w = line.width()
+        w.query_pieces = line.pieces.clone()
         w.query_end = line.caret(w.find.query.len()).0
         w.query_marked = [(x, strip) for (_, x, strip) in line.band(w.find.committed().len(), w.find.query.len(), 0.0, 0.0)]
         w.count_w = width_of(w.editor.find_label(), regular(12.0))

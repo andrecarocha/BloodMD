@@ -179,6 +179,13 @@ test "letters, numbers and punctuation of both directions stand in reading order
             (["אב [x] גד 5 - 7"], "7 - 5 דג ]x[ בא"),
             (["אב [x] 10:30 - 5%"], "10:30 - 5% ]x[ בא"),
             (["a ٣٤ ٥٦ b"], "a ٥٦ ٣٤ b"),
+            // As CoreText orders them.
+            (["مر 10:30 دو"], "ود 10:30 رم"),
+            (["مر (10-20) دو"], "ود )20-10( رم"),
+            (["مر (5%) دو"], "ود )%5( رم"),
+            (["مر [دو] 10-12"], "12-10 ]ود[ رم"),
+            (["one (אב) 5 גד"], "one (בא) דג 5"),
+            (["אב 3.5% גד"], "דג 3.5% בא"),
             (["a ٣ (5)"], "a ٣ (5)"),
             (["one אב \tגד\tהו"], "one בא \tדג\tוה"),
             (["אב one\ttwo"], "two\tone בא"),
@@ -220,9 +227,18 @@ test "left-to-right text beside right-to-left text is measured run by run, as it
     }
 }
 
+/// `Measure.Both` that gives no width to text over 600 letters, or to words cut in two.
+layer Measure.Short: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Both } { Measure.offsets(text, face, stops, mut out) }
+        if text.len() > 1200 || text[text.len() - 1] != ' ' { out = [0.0 for _ in stops] }
+    }
+}
+
 test "long right-to-left text is measured in short stretches and keeps every letter" {
-    provide { Measure.Both } {
+    provide { Measure.Short } {
         let (_, l) = mixed(["שלום עולם ".repeat(200)], std.f32.MAX)
+        assert l.pieces.len() == 1
         assert l.pieces.len() == 1 && l.width() == 20000.0
         for k in [0u64, 57, 190] { assert l.caret(k * 18).0 == 20000.0 - k.to_f32() * 100.0 }
     }

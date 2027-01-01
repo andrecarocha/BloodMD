@@ -45,28 +45,63 @@ priv fn class_of(text: str, from: u64, to: u64) -> u8 {
     c.finish()
 }
 
+/// Settles numbers and the signs in them (rules W1 to W7), leaving only letters, numbers and neutrals.
+/// `ui` does this too, but brackets have to be paired after it, and would change what it does.
+priv fn settle_numbers(mut classes: Vec<u8>, base: bool) {
+    let shown: Vec<u64> = [i for i in 0..classes.len() if classes[i] & 0x7F != ui.tokens.BIDI_BN]
+    let n = shown.len()
+    let edge = if base { ui.tokens.BIDI_R } else { ui.tokens.BIDI_L }
+    let kinds: Vec<u8> = []
+    // Marks take the class before them, and numbers after an Arabic letter are Arabic.
+    let letter = edge
+    for k in 0..n {
+        let c = classes[shown[k]] & 0x7F
+        if c == ui.tokens.BIDI_NSM { c = if k > 0 { kinds[k - 1] } else { edge } }
+        if c == ui.tokens.BIDI_L || c == ui.tokens.BIDI_R || c == ui.tokens.BIDI_AL { letter = c }
+        if c == ui.tokens.BIDI_EN && letter == ui.tokens.BIDI_AL { c = ui.tokens.BIDI_AN }
+        kinds.push(c)
+    }
+    // One separator between two numbers of a kind joins them.
+    for k in 1..std.num.max(n, 2) - 1 {
+        let (c, side) = (kinds[k], kinds[k - 1])
+        if side != kinds[k + 1] { continue }
+        if side == ui.tokens.BIDI_EN && (c == ui.tokens.BIDI_ES || c == ui.tokens.BIDI_CS) || side == ui.tokens.BIDI_AN && c == ui.tokens.BIDI_CS { kinds[k] = side }
+    }
+    // Signs such as $ and % go with the number they touch.
+    let k: u64 = 0
+    while k < n {
+        let end = k
+        while end < n && kinds[end] == ui.tokens.BIDI_ET { end += 1 }
+        if end > k && (k > 0 && kinds[k - 1] == ui.tokens.BIDI_EN || end < n && kinds[end] == ui.tokens.BIDI_EN) {
+            for m in k..end { kinds[m] = ui.tokens.BIDI_EN }
+        }
+        k = end + 1
+    }
+    let left = !base
+    for k in 0..n {
+        let c = kinds[k]
+        if c == ui.tokens.BIDI_L { left = true }
+        if c == ui.tokens.BIDI_R || c == ui.tokens.BIDI_AL { left = false; c = ui.tokens.BIDI_R }
+        // Both kinds of number stand alike from here on, and `ui` leaves the Arabic one alone.
+        if c == ui.tokens.BIDI_EN { c = if left { ui.tokens.BIDI_L } else { ui.tokens.BIDI_AN } }
+        if c == ui.tokens.BIDI_ES || c == ui.tokens.BIDI_ET || c == ui.tokens.BIDI_CS { c = ui.tokens.BIDI_ON }
+        let i = shown[k]
+        classes[i] = classes[i] & 0x80 | c
+    }
+}
+
 /// Gives both brackets of a pair one direction, which `ui` leaves out: the line's if anything inside
-/// runs that way, otherwise that of the text before them (rule N0).
+/// runs that way, otherwise that of the text before them (rule N0). Comes after `settle_numbers`.
 priv fn pair_brackets(text: str, starts: Vec<u64>, mut classes: Vec<u8>, base: bool) {
     let n = classes.len()
-    // Where each opening bracket closes, and how many graphemes before each one run either way.
+    // Where each opening bracket closes, and how many graphemes before each one run left and right.
     let closes: Vec<u64> = Vec.filled(n, 0)
     let counts: Vec<(u64, u64)> = [(0, 0)]
     let open: Vec<(u8, u64)> = []
-    // Whether the last letter up to each grapheme runs right to left.
-    let letters_left: Vec<bool> = []
-    let found = false
-    let letter = base
     for i in 0..n {
         let class = classes[i] & 0x7F
-        let runs_left: Option<bool> = if class == ui.tokens.BIDI_L { .Some(false) }
-            else if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL || class == ui.tokens.BIDI_AN { .Some(true) }
-            else if class == ui.tokens.BIDI_EN { .Some(letter) }
-            else { .None }
-        if runs_left is .Some(left) { if class != ui.tokens.BIDI_AN { letter = left } }
-        letters_left.push(letter)
         let (l, r) = counts[i]
-        counts.push(if runs_left == .Some(true) { (l, r + 1) } else if runs_left == .Some(false) { (l + 1, r) } else { (l, r) })
+        counts.push(if class == ui.tokens.BIDI_L { (l + 1, r) } else if class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AN { (l, r + 1) } else { (l, r) })
         // Unicode gives up on brackets nested this deep.
         if open.len() == 63 { continue }
         match text.byte(starts[i]) {
@@ -76,16 +111,12 @@ priv fn pair_brackets(text: str, starts: Vec<u64>, mut classes: Vec<u8>, base: b
             ')' | ']' | '}' => {
                 let k = open.len()
                 while k > 0 && open[k - 1].0 != text.byte(starts[i]) { k -= 1 }
-                if k > 0 { closes[open[k - 1].1] = i; open.truncate(k - 1); found = true }
+                if k > 0 { closes[open[k - 1].1] = i; open.truncate(k - 1) }
             }
             _ => {}
         }
     }
-    if !found { return }
     let before = base
-    // Whether the last letter runs left to right and a bracket that doesn't stands after it. The
-    // bracket would hide that letter from the numbers that follow it.
-    let hidden = false
     let fixed: Vec<Option<bool>> = Vec.filled(n, .None)
     for i in 0..n {
         if closes[i] > 0 {
@@ -100,18 +131,8 @@ priv fn pair_brackets(text: str, starts: Vec<u64>, mut classes: Vec<u8>, base: b
         if fixed[i] is .Some(to) {
             classes[i] = if to { ui.tokens.BIDI_R } else { ui.tokens.BIDI_L }
             before = to
-            if to && !letters_left[i] { hidden = true }
-        } else if hidden && classes[i] & 0x7F == ui.tokens.BIDI_EN {
-            classes[i] = ui.tokens.BIDI_L
-            before = false
-            // Signs such as $ and % go with the number.
-            let k = i
-            while k > 0 && classes[k - 1] & 0x7F == ui.tokens.BIDI_ET { k -= 1; classes[k] = ui.tokens.BIDI_L }
-            let k = i + 1
-            while k < n && classes[k] & 0x7F == ui.tokens.BIDI_ET { classes[k] = ui.tokens.BIDI_L; k += 1 }
         } else if counts[i + 1] != counts[i] {
             before = counts[i + 1].1 > counts[i].1
-            hidden = false
         }
     }
 }
@@ -165,6 +186,7 @@ priv fn lay_mixed(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> 
     }
     let count = starts.len()
     starts.push(n)
+    settle_numbers(mut levels, base)
     pair_brackets(text, starts, mut levels, base)
     ui.tokens.bidi_resolve_implicit_in_place(mut levels, base)
     // A tab and the spaces before it go with the line (rule L1).

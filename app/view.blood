@@ -107,9 +107,9 @@ priv fn draw_editor(w: Win, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
 
 priv fn text_color(look: Look, t: Theme) -> ui.Color { if look.found { t.find_current_text } else { t.color_of(look.style) } }
 
-/// The characters to draw for a piece.
-priv fn Shaped.glyphs_of(s: Shaped, p: Piece) -> str {
-    "${if p.glyphs.mark { RIGHT_TO_LEFT_MARK } else { "" }}${s.text[p.glyphs.start..p.glyphs.end]}"
+/// The characters of `text` to draw for a piece.
+priv fn glyphs_of(text: str, p: Piece) -> str {
+    "${if p.glyphs.mark { RIGHT_TO_LEFT_MARK } else { "" }}${text[p.glyphs.start..p.glyphs.end]}"
 }
 
 /// Draws the pieces that show part of a longer stretch of joined letters, each through its own box.
@@ -120,10 +120,12 @@ priv fn draw_cuts(s: Shaped, x: f32, y: f32, view_h: f32, t: Theme, clip: ui.Sty
         let top = y + p.row.to_f32() * h
         if !p.glyphs.cut || top > view_h || top + h < 0.0 { continue }
         let run = s.layout.faces[p.run]
-        // `ui` can't place a box above the top, so a row that starts there gets a shorter one.
+        // `ui` can't place a box above or left of its parent, so one that starts there is cut short.
         let above = std.num.min<f32>(top, 0.0)
-        area(mut v, "$x $y ${p.start}", R(x + p.x, top - above, p.w, h + above), clip) { mut v =>
-            label(mut v, s.glyphs_of(p), R(p.glyphs.x - p.x, above, s.layout.width() + 40.0, h), run.size, run.slot, text_color(s.looks[p.run], t), .Left)
+        let beside = std.num.min<f32>(x + p.x, 0.0)
+        if p.w + beside <= 0.0 { continue }
+        area(mut v, "$x $y ${p.start}", R(x + p.x - beside, top - above, p.w + beside, h + above), clip) { mut v =>
+            label(mut v, glyphs_of(s.text, p), R(p.glyphs.x - p.x + beside, above, s.layout.width() + 40.0, h), run.size, run.slot, text_color(s.looks[p.run], t), .Left)
         }
     }
 }
@@ -138,7 +140,7 @@ priv fn draw_text(s: Shaped, x: f32, y: f32, view_h: f32, t: Theme, mut v: ui.Vi
         let color = text_color(look, t)
         // Room beyond the measured width keeps rounding from cutting the last glyph.
         let g = p.glyphs
-        if !g.cut && g.end > g.start { label(mut v, s.glyphs_of(p), R(x + g.x, top, p.w + 40.0, h), run.size, run.slot, color, .Left) }
+        if !g.cut && g.end > g.start { label(mut v, glyphs_of(s.text, p), R(x + g.x, top, p.w + 40.0, h), run.size, run.slot, color, .Left) }
         let base = top + (h + run.size * 0.72) / 2.0
         if look.marked { fill(mut v, R(x + p.x, base + 2.0, p.w, 1.0), t.text) }
         else if look.style.link && !look.style.syntax { fill(mut v, R(x + p.x, base + 2.0, p.w, 1.0), tint(t.background, t.link.with_alpha(0.4))) }
@@ -207,8 +209,10 @@ priv fn draw_find(w: Win, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
         let x = -std.num.max<f32>(w.query_end + 2.0 - room, 0.0)
         let top = (f.h - 16.25) / 2.0
         if q.all_selected { fill(mut v, R(x, top, w.query_w, 16.25), tint(t.background, t.selection)) }
-        let (text, color) = if q.query.is_empty() { ("Find", t.text_secondary) } else { (q.query.clone(), t.text) }
-        label(mut v, text, R(x, 0.0, w.query_w + 60.0, f.h), 13.0, ui.FACE_REGULAR, color, .Left)
+        if q.query.is_empty() { label(mut v, "Find", R(x, 0.0, 60.0, f.h), 13.0, ui.FACE_REGULAR, t.text_secondary, .Left) }
+        for p in w.query_pieces {
+            if p.glyphs.end > p.glyphs.start { label(mut v, glyphs_of(q.query, p), R(x + p.glyphs.x, 0.0, p.w + 60.0, f.h), 13.0, ui.FACE_REGULAR, t.text, .Left) }
+        }
         for (at, strip) in w.query_marked { fill(mut v, R(x + at, top + 15.25, strip, 1.0), t.text) }
         if q.focused && !q.all_selected && w.key { fill(mut v, R(x + w.query_end, top, 1.5, 16.25), t.cursor) }
     }
