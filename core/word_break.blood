@@ -1,0 +1,142 @@
+/// Word boundaries (UAX #29), which `std.text` does not have.
+namespace core
+
+priv const WB_OTHER: u32 = 0
+priv const WB_LETTER: u32 = 1
+priv const WB_CR: u32 = 2
+priv const WB_DOUBLE_QUOTE: u32 = 3
+priv const WB_EXTEND: u32 = 4
+priv const WB_EXTEND_NUM_LET: u32 = 5
+priv const WB_FORMAT: u32 = 6
+priv const WB_HEBREW: u32 = 7
+priv const WB_KATAKANA: u32 = 8
+priv const WB_LF: u32 = 9
+priv const WB_MID_LETTER: u32 = 10
+priv const WB_MID_NUM: u32 = 11
+priv const WB_MID_NUM_LET: u32 = 12
+priv const WB_NEWLINE: u32 = 13
+priv const WB_NUMERIC: u32 = 14
+priv const WB_REGIONAL: u32 = 15
+priv const WB_SINGLE_QUOTE: u32 = 16
+priv const WB_SPACE: u32 = 17
+priv const WB_ZWJ: u32 = 18
+/// Flag beside the class: the scalar is `Extended_Pictographic`.
+priv const WB_PICTOGRAPHIC: u32 = 32
+
+/// The class of `c`, with `WB_PICTOGRAPHIC` or-ed in.
+priv fn word_class(c: u32) -> u32 {
+    if c >= 'a' && c <= 'z' { return WB_LETTER }
+    let lo: u64 = 0
+    let hi: u64 = WORD_RUNS.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if (WORD_RUNS[mid] >> 6) <= c { lo = mid } else { hi = mid }
+    }
+    WORD_RUNS[lo] & 63
+}
+
+priv fn wb_is_newline(k: u32) -> bool { k == WB_CR || k == WB_LF || k == WB_NEWLINE }
+
+/// WB4: these attach to whatever comes before them.
+priv fn wb_attaches(k: u32) -> bool { k == WB_EXTEND || k == WB_FORMAT || k == WB_ZWJ }
+
+priv fn wb_is_letter(k: u32) -> bool { k == WB_LETTER || k == WB_HEBREW }
+
+/// Whether `prev` and `next` never have a boundary between them (WB5, WB8 to WB10, WB13).
+priv fn wb_joins(prev: u32, next: u32) -> bool {
+    let core_prev = wb_is_letter(prev) || prev == WB_NUMERIC
+    let core_next = wb_is_letter(next) || next == WB_NUMERIC
+    if next == WB_EXTEND_NUM_LET { return core_prev || prev == WB_KATAKANA || prev == WB_EXTEND_NUM_LET }
+    if prev == WB_EXTEND_NUM_LET { return core_next || next == WB_KATAKANA }
+    (core_prev && core_next) || (prev == WB_KATAKANA && next == WB_KATAKANA)
+}
+
+/// Whether `mid` joins `prev` to the class `after` that follows it (WB6, WB7, WB7b, WB7c, WB11,
+/// WB12).
+priv fn wb_bridges(prev: u32, mid: u32, after: u32) -> bool {
+    let either = mid == WB_MID_NUM_LET || mid == WB_SINGLE_QUOTE
+    if wb_is_letter(prev) && (either || mid == WB_MID_LETTER) { return wb_is_letter(after) }
+    if prev == WB_NUMERIC && (either || mid == WB_MID_NUM) { return after == WB_NUMERIC }
+    prev == WB_HEBREW && mid == WB_DOUBLE_QUOTE && after == WB_HEBREW
+}
+
+@derive(Copy)
+priv struct WordEnd {
+    at: u64
+    /// False when the text ran out, so more text could move the boundary.
+    settled: bool
+}
+
+/// The first word boundary after `from`, which must be a boundary before the end of `s`.
+priv fn next_word_end(s: str, from: u64) -> WordEnd {
+    let first = std.text.decode_char(s, from)
+    let raw = word_class(first.c)
+    let i = from + first.len
+    if wb_is_newline(raw & 31) {
+        if raw != WB_CR { return WordEnd { at: i, settled: true } }
+        if i >= s.len() { return WordEnd { at: i, settled: false } }
+        return WordEnd { at: if s.byte(i) == '\n' { i + 1 } else { i }, settled: true }
+    }
+    let last = raw & 31
+    let bridged = false
+    let flag_open = last == WB_REGIONAL
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        let next_raw = word_class(d.c)
+        let next = next_raw & 31
+        let emoji_join = raw == WB_ZWJ && (next_raw & WB_PICTOGRAPHIC) != 0
+        let space_join = raw == WB_SPACE && next == WB_SPACE
+        if wb_attaches(next) {
+            raw = next_raw
+            i += d.len
+            continue
+        }
+        if bridged || emoji_join || space_join || wb_joins(last, next) {
+            bridged = false
+        } else if flag_open && next == WB_REGIONAL {
+            flag_open = false
+            raw = next_raw
+            last = WB_OTHER
+            i += d.len
+            continue
+        } else {
+            let j = i + d.len
+            let after = WB_OTHER
+            while j < s.len() {
+                let e = std.text.decode_char(s, j)
+                after = word_class(e.c) & 31
+                if !wb_attaches(after) { break }
+                after = WB_OTHER
+                j += e.len
+            }
+            if wb_bridges(last, next, after) {
+                bridged = true
+            } else if !(last == WB_HEBREW && next == WB_SINGLE_QUOTE) {
+                return WordEnd { at: i, settled: j < s.len() }
+            }
+        }
+        flag_open = next == WB_REGIONAL
+        raw = next_raw
+        last = next
+        i += d.len
+    }
+    WordEnd { at: i, settled: false }
+}
+
+/// The first offset in `s` that is a word boundary whatever comes before `s`, at or before
+/// `limit`.
+priv fn first_word_sync(s: str, limit: u64) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let first = std.text.decode_char(s, 0)
+    let prev = word_class(first.c) & 31
+    let i = first.len
+    while i < s.len() && i <= limit {
+        let d = std.text.decode_char(s, i)
+        let next = word_class(d.c) & 31
+        let loose = prev == WB_OTHER || (prev == WB_SPACE && next != WB_SPACE)
+        if loose && !wb_attaches(next) { return .Some(i) }
+        prev = next
+        i += d.len
+    }
+    .None
+}

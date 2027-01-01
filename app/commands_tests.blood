@@ -1,0 +1,27 @@
+namespace bloodmd
+
+test "every command is in the menu bar once, under its own shortcut" {
+    let spec = menu_spec()
+    let lines: Vec<str> = [l.clone() for l in spec.split("\n")]
+    let chords: Vec<str> = []
+    for c in COMMANDS {
+        let mine: Vec<str> = [l.clone() for l in lines if l.starts_with("${c.id()}\t")]
+        assert mine.len() == 1
+        let f: Vec<str> = [p.clone() for p in mine[0].split("\t")]
+        let chord = "${f[2]}+${f[3]}"
+        assert !chords.contains(chord)
+        chords.push(chord)
+        assert Command.from_id(c.id()) == .Some(c)
+    }
+}
+
+test "only New, Open, Quit and Help work without a window" {
+    let off = idle_commands(.Nowhere)
+    assert [c for c in COMMANDS if !off.contains(c.id())] == [Command.New, .Open, .Quit, .Help]
+}
+
+test "a shortcut's text gives its command, and typed text gives none" {
+    assert mac.command_in("\u{FDD0}12") == .Some(12)
+    assert mac.command_in("12") is .None && mac.command_in("é") is .None && mac.command_in("") is .None
+    assert mac.command_in("\u{FDD0}") is .None && mac.command_in("\u{FDD0}x") is .None
+}

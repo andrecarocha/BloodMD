@@ -1,0 +1,49 @@
+words 36 minutes 1
+span 0..2 plain
+span 2..5 html
+span 5..6 plain
+span 6..10 html
+span 10..11 plain
+span 11..16 html
+span 16..17 plain
+span 17..38 html
+span 38..39 plain
+span 39..49 html
+span 49..50 plain
+span 50..55 html
+span 55..56 plain
+span 56..62 html
+span 62..63 plain
+span 63..68 html
+span 68..69 plain
+span 69..73 html
+span 73..74 plain
+span 74..87 html
+span 87..88 plain
+span 88..93 html
+span 93..94 plain
+span 94..99 html
+span 99..100 plain
+span 100..108 html
+span 108..118 plain
+span 118..129 html
+span 129..157 plain
+span 157..158 syntax
+span 158..160 plain
+span 160..161 code,syntax
+span 161..164 code
+span 164..165 code,syntax
+span 165..166 plain
+block 0..166
+line 0 0..87 source active 0..5
+line 1 88..90 source active 0..5 selected 0..5
+line 2 91..125 source active 0..5 selected 0..5
+line 3 126..154 source active 0..5 selected 0..5
+line 4 155..165 text active 0..5 selected 0..5
+  replace 2..3 ""
+  replace 5..6 ""
+  replace 9..10 ""
+  shown "<b> <b>"
+  to_display 0 1 2 2 3 4 4 5 6 7 7
+  to_buffer 0 1 2 4 5 7 8 9
+line 5 166..166 source active 5..6 selected 0..5

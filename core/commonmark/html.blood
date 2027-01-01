@@ -1,0 +1,216 @@
+namespace core.commonmark
+
+/// Offsets before which a scan for the end of each construct is known to fail.
+@derive(Copy)
+priv struct HtmlGuard {
+    cdata: u64 = 0
+    processing: u64 = 0
+    declaration: u64 = 0
+    comment: u64 = 0
+}
+
+priv const RAW_TAGS: [(str, str); 4] = [
+    ("pre", "</pre>"), ("style", "</style>"), ("script", "</script>"), ("textarea", "</textarea>"),
+]
+
+priv const BLOCK_TAGS: [str; 62] = [
+    "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center",
+    "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset",
+    "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5",
+    "h6", "head", "header", "hr", "html", "iframe", "legend", "li", "link", "main", "menu",
+    "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param", "search", "section",
+    "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul",
+]
+
+/// What ends the HTML block whose `<` is before `i`, for the blocks that blank lines do not end.
+priv fn html_end_tag(b: [u8], i: u64) -> Option<str> {
+    for (name, end) in RAW_TAGS {
+        let stop = i + name.len()
+        if stop > b.len || !std.bytes.eq_ignore_ascii_case(b, i, stop, name) { continue }
+        if stop == b.len || is_space(b[stop]) || b[stop] == '>' { return .Some(end.clone()) }
+    }
+    if starts_with(b, i, "!--") { return .Some("-->") }
+    if at(b, i, '?') { return .Some("?>") }
+    if starts_with(b, i, "![CDATA[") { return .Some("]]>") }
+    if at(b, i, '!') && i + 1 < b.len && is_alpha(b[i + 1]) { return .Some(">") }
+    .None
+}
+
+/// Whether the `<` before `i` starts a block-level tag.
+priv fn opens_html_block(b: [u8], i: u64) -> bool {
+    let from = if at(b, i, '/') { i + 1 } else { i }
+    let end = skip_alnum(b, from)
+    let known = for name in BLOCK_TAGS {
+        if name.len() == end - from && std.bytes.eq_ignore_ascii_case(b, from, end, name) { break true }
+    } else {
+        false
+    }
+    if !known { return false }
+    if end == b.len { return true }
+    let c = b[end]
+    c == ' ' || c == '\t' || is_eol(c) || c == '>' || (c == '/' && at(b, end + 1, '>'))
+}
+
+/// Whether the `<` at `i` starts a complete tag with nothing after it on its line.
+priv fn is_lone_tag(p: Parser, b: [u8], i: u64) -> bool {
+    let out: Vec<u8> = []
+    match html_tag(p, b, i, false, mut out) {
+        .Some(end) => blank_line(b, end) is .Some(_),
+        .None => false,
+    }
+}
+
+/// Text collected without the container prefixes inside it, once there is one.
+priv struct Joined {
+    out: Vec<u8> = []
+    /// Everything before this offset is in `out`.
+    mark: u64
+}
+
+/// The end of the tag whose `<` is at `start`. Unless `lines`, it must sit on one line. `out`
+/// gets its text when that differs from the source.
+priv fn html_tag(p: Parser, b: [u8], start: u64, lines: bool, mut out: Vec<u8>) -> Option<u64> {
+    let text = Joined { mark: start }
+    let closing = at(b, start + 1, '/')
+    let i = if closing { start + 2 } else { start + 1 }
+    if i >= b.len || !is_alpha(b[i]) { return .None }
+    while i < b.len && (is_alnum(b[i]) || b[i] == '-') { i += 1 }
+    if !closing {
+        loop {
+            let before = i
+            i = skip_blank(b, i)
+            while i < b.len && is_eol(b[i]) {
+                if !lines { return .None }
+                i = skip_blank(b, tag_line(p, b, i, mut text))
+            }
+            if i >= b.len { return .None }
+            if b[i] == '/' || b[i] == '>' { break }
+            if i == before { return .None }
+            match html_attribute(p, b, i, lines, mut text) {
+                .Some(end) => { i = end }
+                .None => { return .None }
+            }
+        }
+    }
+    i = skip_blank(b, i)
+    if !closing && at(b, i, '/') { i += 1 }
+    if !at(b, i, '>') { return .None }
+    if !text.out.is_empty() {
+        out.append_copy(text.out)
+        out.push_bytes(b[text.mark..i + 1])
+    }
+    .Some(i + 1)
+}
+
+/// Steps over the line ending at `i` and the container prefix after it.
+priv fn tag_line(p: Parser, b: [u8], i: u64, mut text: Joined) -> u64 {
+    let line = eol(b, i) ?? i
+    let next = after_prefix(p, b, line)
+    if next > line {
+        text.out.push_bytes(b[text.mark..line])
+        text.mark = next
+    }
+    next
+}
+
+priv fn tag_space(p: Parser, b: [u8], from: u64, lines: bool, mut text: Joined) -> Option<u64> {
+    let i = from
+    while i < b.len && is_space(b[i]) {
+        if is_eol(b[i]) {
+            if !lines { return .None }
+            i = tag_line(p, b, i, mut text)
+        } else {
+            i += 1
+        }
+    }
+    .Some(i)
+}
+
+priv fn html_attribute(p: Parser, b: [u8], from: u64, lines: bool, mut text: Joined) -> Option<u64> {
+    if !is_alpha(b[from]) && b[from] != '_' && b[from] != ':' { return .None }
+    let end = from + 1
+    while end < b.len && (is_alnum(b[end]) || b[end] == '_' || b[end] == '.' || b[end] == ':' || b[end] == '-') { end += 1 }
+    let size = text.out.len()
+    let mark = text.mark
+    let .Some(equals) = tag_space(p, b, end, lines, mut text) else { return .None }
+    if !at(b, equals, '=') {
+        // The space belongs to the next attribute.
+        text.out.truncate(size)
+        text.mark = mark
+        return .Some(end)
+    }
+    let .Some(i) = tag_space(p, b, equals + 1, lines, mut text) else { return .None }
+    if i >= b.len { return .None }
+    let quote = b[i]
+    if quote == '"' || quote == '\'' {
+        i += 1
+        while i < b.len {
+            if b[i] == quote { return .Some(i + 1) }
+            if is_eol(b[i]) {
+                if !lines { return .None }
+                i = tag_line(p, b, i, mut text)
+            } else {
+                i += 1
+            }
+        }
+        return .None
+    }
+    let value = i
+    while i < b.len {
+        let c = b[i]
+        if c == '\'' || c == '"' || c == ' ' || c == '=' || c == '>' || c == '<' || c == '`' || is_eol(c) { break }
+        i += 1
+    }
+    if i == value { .None } else { .Some(i) }
+}
+
+/// The end of the inline HTML whose `<` is before `i`.
+priv fn inline_html(mut p: Parser, b: [u8], i: u64, mut out: Vec<u8>) -> Option<u64> {
+    if at(b, i, '!') { return html_declaration(b, i + 1, mut p.guard) }
+    if at(b, i, '?') { return html_processing(b, i + 1, mut p.guard) }
+    html_tag(p, b, i - 1, true, mut out)
+}
+
+/// The end of the comment, CDATA section or declaration whose `<!` is before `i`.
+priv fn html_declaration(b: [u8], i: u64, mut guard: HtmlGuard) -> Option<u64> {
+    if i >= b.len { return .None }
+    let k = i + 1
+    if b[i] == '-' && k > guard.comment {
+        if !at(b, k, '-') { return .None }
+        k = i
+        loop {
+            k = std.bytes.find_byte(b, k, b.len, '-')
+            if k == b.len { return .None }
+            k += 1
+            guard.comment = k
+            if at(b, k, '-') && at(b, k + 1, '>') { return .Some(k + 2) }
+        }
+    }
+    if b[i] == '[' && starts_with(b, k, "CDATA[") && k > guard.cdata {
+        k = std.bytes.find_byte(b, k + 6, b.len, ']')
+        let end = skip_char(b, k, ']')
+        if end > k && at(b, end, '>') { return .Some(end + 1) }
+        guard.cdata = end
+        return .None
+    }
+    if is_alpha(b[i]) && k > guard.declaration {
+        k = std.bytes.find_byte(b, k, b.len, '>')
+        if k < b.len { return .Some(k + 1) }
+        guard.declaration = k
+    }
+    .None
+}
+
+/// The end of the processing instruction whose `<?` is before `i`.
+priv fn html_processing(b: [u8], i: u64, mut guard: HtmlGuard) -> Option<u64> {
+    if i <= guard.processing { return .None }
+    let k = i
+    loop {
+        k = std.bytes.find_byte(b, k, b.len, '?')
+        if k == b.len { break }
+        k += 1
+        if at(b, k, '>') { return .Some(k + 1) }
+        guard.processing = k
+    }
+    .None
+}

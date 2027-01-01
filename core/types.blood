@@ -1,0 +1,80 @@
+/// Types every part of the core shares. All offsets are UTF-8 byte offsets into the document.
+namespace core
+
+/// Half-open byte range `[start, end)`.
+@derive(Copy, Eq, Show)
+pub struct Range {
+    pub start: u64
+    pub end: u64
+}
+
+pub fn Range.new(start: u64, end: u64) -> Range { Range { start, end } }
+
+pub fn Range.len(r: Range) -> u64 { if r.end > r.start { r.end - r.start } else { 0 } }
+
+pub fn Range.is_empty(r: Range) -> bool { r.end <= r.start }
+
+pub fn Range.contains(r: Range, at: u64) -> bool { r.start <= at && at < r.end }
+
+/// `anchor` stays put while a selection grows; `head` is the caret.
+@derive(Copy, Eq, Show)
+pub struct Selection {
+    pub anchor: u64 = 0
+    pub head: u64 = 0
+}
+
+pub fn Selection.cursor(at: u64) -> Selection { Selection { anchor: at, head: at } }
+
+pub fn Selection.range(s: Selection) -> Range {
+    if s.anchor <= s.head { Range.new(s.anchor, s.head) } else { Range.new(s.head, s.anchor) }
+}
+
+pub fn Selection.is_empty(s: Selection) -> bool { s.anchor == s.head }
+
+pub fn Selection.reversed(s: Selection) -> bool { s.head < s.anchor }
+
+/// Visual attributes of a run of text. Nested elements combine, as in bold inside a heading.
+@derive(Copy, Eq, Show, Hash)
+pub struct Style {
+    /// 1 to 6 for headings, 0 otherwise.
+    pub heading: u8 = 0
+    pub strong: bool = false
+    pub emphasis: bool = false
+    pub strikethrough: bool = false
+    pub code: bool = false
+    pub code_block: bool = false
+    pub link: bool = false
+    pub url: bool = false
+    pub quote: bool = false
+    /// Markup characters, drawn quietly in Source and hidden in Formatted.
+    pub syntax: bool = false
+    /// Bullets, numbers and task boxes.
+    pub list_marker: bool = false
+    pub html: bool = false
+    /// The body of a front matter block.
+    pub meta: bool = false
+}
+
+pub fn Style.merge(a: Style, b: Style) -> Style {
+    Style {
+        heading: if a.heading > b.heading { a.heading } else { b.heading }
+        strong: a.strong || b.strong
+        emphasis: a.emphasis || b.emphasis
+        strikethrough: a.strikethrough || b.strikethrough
+        code: a.code || b.code
+        code_block: a.code_block || b.code_block
+        link: a.link || b.link
+        url: a.url || b.url
+        quote: a.quote || b.quote
+        syntax: a.syntax || b.syntax
+        list_marker: a.list_marker || b.list_marker
+        html: a.html || b.html
+        meta: a.meta || b.meta
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub range: Range
+    pub style: Style
+}

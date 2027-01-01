@@ -1,0 +1,256 @@
+/// Paints a window from its state. No layout happens here.
+namespace bloodmd
+
+/// One line of text, centred vertically in `at`. A box two lines tall or more is top-aligned instead,
+/// so `at` has to be shorter than that.
+priv fn label(mut v: ui.View<Msg>, text: str, at: ui.Rect, size: f32, face: u8, color: ui.Color, align: ui.TextAlign) {
+    let font = ui.Font { size_pt: size, face, explicit_face: true, align }
+    let _ = v.paint_text(text, ui.PaintText { at, color, font })
+}
+
+priv fn fill(mut v: ui.View<Msg>, at: ui.Rect, color: ui.Color, radius: f32 = 0.0) {
+    let _ = v.paint_rect(ui.PaintRect { at, fill: color, radius })
+}
+
+priv fn R(x: f32, y: f32, w: f32, h: f32) -> ui.Rect { ui.Rect.new(x, y, w, h) }
+
+pub fn draw_window(w: Win, dark: bool, mut v: ui.View<Msg>) {
+    let t = Theme.of(dark)
+    let root = v.style(ui.Style { bg: .Some(t.background), clip_children: true })
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        let e = w.editor_box()
+        area(mut v, "editor", e, clip) { mut v => draw_editor(w, t, clip, mut v) }
+        area(mut v, "title", R(0.0, 0.0, w.w, TITLEBAR_H), clip) { mut v => draw_titlebar(w, t, mut v) }
+        if w.find.open { area(mut v, "find", R(0.0, TITLEBAR_H, w.w, FIND_H), clip) { mut v => draw_find(w, t, clip, mut v) } }
+        if w.outline { area(mut v, "outline", R(0.0, w.top(), SIDEBAR_W, e.h), clip) { mut v => draw_outline(w, t, clip, mut v) } }
+        area(mut v, "status", R(0.0, w.h - STATUS_H, w.w, STATUS_H), clip) { mut v => draw_status(w, t, mut v) }
+    }
+    let id = w.id
+    let hover = w.hover
+    let dragging = w.editor.selecting
+    v.on_input() { move e =>
+        let (x, y, mods) = (e.x, e.y, e.mods)
+        match e.kind {
+            .Text { text } => .Send(Msg.Text(id, text))
+            .Composing { text, caret } => .Send(Msg.Compose(id, text, caret))
+            // Command chords belong to the menu bar, except the ones that move the caret.
+            .Key { key, .. } => if mods.cmd && key is .Char { .. } { .Pass } else { .Send(Msg.Key(id, key, mods)) }
+            .Down { button: .Left, clicks } => .Send(Msg.Down(id, x, y, clicks, mods.shift))
+            .Move => if dragging || w.spot_at(x, y) != hover { .Send(Msg.Move(id, x, y)) } else { .Take }
+            .Leave => .Send(Msg.Leave(id))
+            .Up { .. } => .Send(Msg.Up(id, x, y))
+            // Off every button, so nothing is clicked.
+            .Cancel => .Send(Msg.Up(id, -1.0, -1.0))
+            .Wheel { dy, .. } => .Send(Msg.Wheel(id, x, y, dy))
+            _ => .Pass
+        }
+    }
+}
+
+/// A clipped box at a fixed place. Its painting uses its own coordinates.
+priv fn area(mut v: ui.View<Msg>, key: str, at: ui.Rect, clip: ui.StyleId, body: |mut ui.View<Msg>| -> ()) {
+    let pad = v.style(ui.Style { pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
+        v.stack("in", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style: clip }) { mut v => body(mut v) }
+    }
+}
+
+// Editor
+
+priv fn draw_editor(w: Win, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
+    let e = w.editor
+    let f = e.frame
+    for l in f.lines {
+        if l.code_block { fill(mut v, R(f.x - 14.0, l.y, f.wrap + 28.0, l.height), t.code_background) }
+        if l.quote { fill(mut v, R(f.x - 16.0, l.y, 3.0, l.height), t.border) }
+        match l.body {
+            .Rule => fill(mut v, R(f.x, l.y + l.height / 2.0, f.wrap, 1.0), t.border)
+            .Grid(g) => draw_grid(g, f.x, l.y, l.height, t, mut v)
+            _ => {}
+        }
+    }
+    let current = e.current_match()
+    let sel = e.doc.selection().range()
+    for l in f.lines {
+        if l.body is .Text { shaped, .. } {
+            let lay = shaped.layout
+            if !sel.is_empty() && current is .None && sel.end >= l.range.start && sel.start <= l.range.end {
+                let tail = if sel.end > l.range.end { 6.0 } else { 0.0 }
+                let under = if l.code_block { t.code_background } else { t.background }
+                let color = tint(under, if e.has_keyboard { t.selection } else { t.selection_inactive })
+                for (row, x, width) in lay.band(l.display_ix(sel.start), l.display_ix(sel.end), f.wrap, tail) {
+                    fill(mut v, R(f.x + x, l.y + row.to_f32() * lay.row_height, width, lay.row_height), color)
+                }
+            }
+            for m in e.matches_in(l.range) {
+                let color = if current == .Some(m) { t.find_current } else { tint(if l.code_block { t.code_background } else { t.background }, t.find_match) }
+                for (row, x, width) in lay.band(l.display_ix(m.start), l.display_ix(m.end), f.wrap, 0.0) {
+                    let y = l.y + (row.to_f32() + 0.1) * lay.row_height
+                    if y < f.h && y + lay.row_height > 0.0 { fill(mut v, R(f.x + x - 1.0, y, width + 2.0, lay.row_height * 0.8), color, 3.0) }
+                }
+            }
+            draw_text(shaped, f.x, l.y, f.h, t, mut v)
+        }
+    }
+    if e.has_keyboard && e.caret_on && sel.is_empty() {
+        if e.caret(sel.end) is .Some((x, y, h)) { fill(mut v, R(x - 1.0, y + h * 0.1, 2.0, h * 0.8), t.cursor) }
+    }
+    for l in f.lines {
+        match l.body {
+            .Text { shaped, .. } => draw_cuts(shaped, f.x, l.y, f.h, t, clip, mut v)
+            .Grid(g) => for col in 0..g.cells.len() { draw_cuts(g.cells[col].shaped, f.x + g.text_x(col), l.y + CELL_PAD_Y, f.h, t, clip, mut v) }
+            _ => {}
+        }
+    }
+}
+
+priv fn text_color(look: Look, t: Theme) -> ui.Color { if look.found { t.find_current_text } else { t.color_of(look.style) } }
+
+/// The characters of `text` to draw for a piece.
+priv fn glyphs_of(text: str, p: Piece) -> str {
+    "${if p.glyphs.mark { RIGHT_TO_LEFT_MARK } else { "" }}${text[p.glyphs.start..p.glyphs.end]}"
+}
+
+/// Draws the pieces that show part of a longer stretch of joined letters, each through its own box.
+/// Comes after all other painting, because `ui` drops what is painted after a box.
+priv fn draw_cuts(s: Shaped, x: f32, y: f32, view_h: f32, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
+    let h = s.layout.row_height
+    for p in s.layout.pieces {
+        let top = y + p.row.to_f32() * h
+        if !p.glyphs.cut || top > view_h || top + h < 0.0 { continue }
+        let run = s.layout.faces[p.run]
+        // `ui` can't place a box above or left of its parent, so one that starts there is cut short.
+        let above = std.num.min<f32>(top, 0.0)
+        let beside = std.num.min<f32>(x + p.x, 0.0)
+        if p.w + beside <= 0.0 { continue }
+        area(mut v, "$x $y ${p.start}", R(x + p.x - beside, top - above, p.w + beside, h + above), clip) { mut v =>
+            label(mut v, glyphs_of(s.text, p), R(p.glyphs.x - p.x + beside, above, s.layout.width() + 40.0, h), run.size, run.slot, text_color(s.looks[p.run], t), .Left)
+        }
+    }
+}
+
+priv fn draw_text(s: Shaped, x: f32, y: f32, view_h: f32, t: Theme, mut v: ui.View<Msg>) {
+    let h = s.layout.row_height
+    for p in s.layout.pieces {
+        let top = y + p.row.to_f32() * h
+        if top > view_h || top + h < 0.0 { continue }
+        let look = s.looks[p.run]
+        let run = s.layout.faces[p.run]
+        let color = text_color(look, t)
+        // Room beyond the measured width keeps rounding from cutting the last glyph.
+        let g = p.glyphs
+        if !g.cut && g.end > g.start { label(mut v, glyphs_of(s.text, p), R(x + g.x, top, p.w + 40.0, h), run.size, run.slot, color, .Left) }
+        let base = top + (h + run.size * 0.72) / 2.0
+        if look.marked { fill(mut v, R(x + p.x, base + 2.0, p.w, 1.0), t.text) }
+        else if look.style.link && !look.style.syntax { fill(mut v, R(x + p.x, base + 2.0, p.w, 1.0), tint(t.background, t.link.with_alpha(0.4))) }
+        if look.style.strikethrough { fill(mut v, R(x + p.x, base - run.size * 0.26, p.w, 1.0), t.text_muted) }
+    }
+}
+
+priv fn draw_grid(g: GridRow, x: f32, y: f32, h: f32, t: Theme, mut v: ui.View<Msg>) {
+    if g.header { fill(mut v, R(x, y, g.width, h), t.code_background) }
+    fill(mut v, R(x, y, g.width, 1.0), t.border)
+    if g.last { fill(mut v, R(x, y + h - 1.0, g.width, 1.0), t.border) }
+    for (cx, _) in g.columns { fill(mut v, R(x + cx, y, 1.0, h), t.border) }
+    fill(mut v, R(x + g.width - 1.0, y, 1.0, h), t.border)
+    for col in 0..g.cells.len() {
+        draw_text(g.cells[col].shaped, x + g.text_x(col), y + CELL_PAD_Y, std.f32.MAX, t, mut v)
+    }
+}
+
+// Chrome
+
+priv fn draw_titlebar(w: Win, t: Theme, mut v: ui.View<Msg>) {
+    fill(mut v, R(0.0, 0.0, w.w, TITLEBAR_H), t.background)
+    fill(mut v, R(0.0, TITLEBAR_H - 1.0, w.w, 1.0), t.border)
+    let title = if w.editor.doc.is_dirty() { "${w.file.title()} — Edited" } else { w.file.title() }
+    label(mut v, title, R(120.0, (TITLEBAR_H - 21.0) / 2.0, std.num.max<f32>(w.w - 240.0, 0.0), 20.0), 13.0, ui.FACE_REGULAR, if w.key { t.text_muted } else { t.title_inactive }, .Center)
+    fill(mut v, w.switch_box(), t.code_background, 6.0)
+    for mode in [Mode.Source, Mode.Formatted] {
+        let (name, spot) = if mode is .Source { ("Source", Spot.Source) } else { ("Formatted", Spot.Formatted) }
+        let b = w.segment_box(mode)
+        let active = w.editor.mode == mode
+        if active { fill(mut v, b, t.background, 4.0) }
+        let bright = if active { w.key } else { w.hover == spot }
+        label(mut v, name, b, 12.0, ui.FACE_REGULAR, if bright { t.text } else { t.text_muted }, .Center)
+    }
+}
+
+priv fn in_bar(r: ui.Rect) -> ui.Rect { R(r.x, r.y - TITLEBAR_H, r.w, r.h) }
+
+priv fn draw_find(w: Win, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
+    fill(mut v, R(0.0, 0.0, w.w, FIND_H), t.sidebar_background)
+    fill(mut v, R(0.0, FIND_H - 1.0, w.w, 1.0), t.border)
+    let f = in_bar(w.field_box())
+    let ring = if w.find.focused { t.accent } else { t.border }
+    if w.find.focused { fill(mut v, R(f.x - 2.5, f.y - 2.5, f.w + 5.0, f.h + 5.0), tint(t.sidebar_background, t.accent.with_alpha(0.3)), 8.5) }
+    let _ = v.paint_rect(ui.PaintRect { at: f, fill: t.background, radius: 6.0, border_w: 1.0, border_color: ring })
+    let count = w.editor.find_label()
+    if !count.is_empty() { label(mut v, count, R(f.x, f.y, f.w - 10.0, f.h), 12.0, ui.FACE_REGULAR, t.text_secondary, .Right) }
+
+    let steps = in_bar(w.step_box(true))
+    fill(mut v, R(steps.x - 2.0, steps.y - 2.0, 58.0, 24.0), t.code_background, 6.0)
+    let can_step = w.editor.find_count() > 0
+    for (back, spot, sign) in [(true, Spot.FindPrevious, "‹"), (false, Spot.FindNext, "›")] {
+        let b = in_bar(w.step_box(back))
+        if can_step && w.hover == spot { fill(mut v, b, t.background, 4.0) }
+        label(mut v, sign, R(b.x, b.y - 1.5, b.w, b.h), 17.0, ui.FACE_REGULAR, if can_step { t.text } else { tint(t.code_background, t.text_muted.with_alpha(0.5)) }, .Center)
+    }
+    let d = in_bar(w.done_box())
+    let _ = v.paint_rect(ui.PaintRect { at: d, fill: t.background, radius: 6.0, border_w: 1.0, border_color: t.border })
+    if w.hover is .FindDone { fill(mut v, R(d.x + 1.0, d.y + 1.0, d.w - 2.0, d.h - 2.0), tint(t.background, t.hover), 5.0) }
+    label(mut v, "Done", d, 12.0, ui.FACE_REGULAR, t.text, .Center)
+
+    // The query scrolls so the end of a long one stays in view.
+    let room = f.w - 16.0 - if count.is_empty() { 0.0 } else { w.count_w + 8.0 }
+    area(mut v, "query", R(f.x + 8.0, f.y, room, f.h), clip) { mut v =>
+        let q = w.find
+        let x = -std.num.max<f32>(w.query_end + 2.0 - room, 0.0)
+        let top = (f.h - 16.25) / 2.0
+        if q.all_selected { fill(mut v, R(x, top, w.query_w, 16.25), tint(t.background, t.selection)) }
+        if q.query.is_empty() { label(mut v, "Find", R(x, 0.0, 60.0, f.h), 13.0, ui.FACE_REGULAR, t.text_secondary, .Left) }
+        for p in w.query_pieces {
+            if p.glyphs.end > p.glyphs.start { label(mut v, glyphs_of(q.query, p), R(x + p.glyphs.x, 0.0, p.w + 60.0, f.h), 13.0, ui.FACE_REGULAR, t.text, .Left) }
+        }
+        for (at, strip) in w.query_marked { fill(mut v, R(x + at, top + 15.25, strip, 1.0), t.text) }
+        if q.focused && !q.all_selected && w.key { fill(mut v, R(x + w.query_end, top, 1.5, 16.25), t.cursor) }
+    }
+}
+
+priv fn draw_outline(w: Win, t: Theme, clip: ui.StyleId, mut v: ui.View<Msg>) {
+    let h = w.editor_box().h
+    fill(mut v, R(0.0, 0.0, SIDEBAR_W, h), t.sidebar_background)
+    fill(mut v, R(SIDEBAR_W - 1.0, 0.0, 1.0, h), t.border)
+    label(mut v, "OUTLINE", R(16.0, 12.0, 200.0, 18.0), 11.0, ui.FACE_REGULAR, t.text_muted, .Left)
+    let items = w.editor.structure.headings
+    if items.is_empty() {
+        label(mut v, "Headings appear here", R(16.0, OUTLINE_TOP, 200.0, 21.0), 13.0, ui.FACE_REGULAR, t.syntax, .Left)
+        return
+    }
+    let current = core.heading_at(items, w.editor.doc.selection().head)
+    let least: u8 = 6
+    for i in items { least = std.num.min(least, i.level) }
+    area(mut v, "rows", R(0.0, OUTLINE_TOP, SIDEBAR_W - 1.0, std.num.max<f32>(h - OUTLINE_TOP, 0.0)), clip) { mut v =>
+        let ix = (w.outline_scroll / OUTLINE_ROW).to_u64()
+        let y = ix.to_f32() * OUTLINE_ROW - w.outline_scroll
+        while ix < items.len() && y < h {
+            if w.hover == Spot.Heading(ix) { fill(mut v, R(0.0, y, SIDEBAR_W - 1.0, OUTLINE_ROW), tint(t.sidebar_background, t.hover)) }
+            let x = 16.0 + 12.0 * (items[ix].level - least).to_f32()
+            label(mut v, items[ix].title, R(x, y, SIDEBAR_W - 12.0 - x, OUTLINE_ROW), 13.0, ui.FACE_REGULAR, if current == .Some(ix) { t.accent } else { t.text }, .Left)
+            y += OUTLINE_ROW
+            ix += 1
+        }
+    }
+}
+
+priv fn draw_status(w: Win, t: Theme, mut v: ui.View<Msg>) {
+    fill(mut v, R(0.0, 0.0, w.w, STATUS_H), t.background)
+    fill(mut v, R(0.0, 0.0, w.w, 1.0), t.border)
+    if w.words is .Some(s) {
+        let noun = if s.words == 1 { "word" } else { "words" }
+        label(mut v, "${s.words} ${noun} · ${s.reading_minutes()} min read", R(16.0, 1.0, w.w / 2.0, STATUS_H - 1.0), 12.0, ui.FACE_REGULAR, t.text_muted, .Left)
+    }
+    let (line, col) = w.editor.doc.cursor_position()
+    label(mut v, "Ln ${line + 1}, Col ${col + 1}", R(w.w / 2.0, 1.0, w.w / 2.0 - 16.0, STATUS_H - 1.0), 12.0, ui.FACE_REGULAR, t.text_muted, .Right)
+}

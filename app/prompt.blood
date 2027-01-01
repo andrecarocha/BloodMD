@@ -1,0 +1,29 @@
+/// The questions a window can ask, and what their answers mean.
+namespace bloodmd
+
+/// What to do once a window's document is safe.
+@derive(Copy, Eq, Show)
+pub enum Then { Stay, Close, Quit }
+
+@derive(Copy, Eq, Show)
+pub enum Question {
+    /// Save, Don't Save or Cancel, asked before closing at `version`.
+    SaveChanges { version: u64, then: Then }
+    /// Cancel or Overwrite, after another app changed the file.
+    Overwrite { then: Then }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Prompt {
+    /// Tells this question's answer from others.
+    pub token: u64
+    pub question: Question
+}
+
+pub fn Question.buttons(q: Question) -> str {
+    match q {
+        .SaveChanges { .. } => "Save\nDon’t Save\nCancel"
+        // Cancel comes first, so Return cannot destroy the other app's changes.
+        .Overwrite { .. } => "Cancel\nOverwrite"
+    }
+}

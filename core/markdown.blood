@@ -1,0 +1,747 @@
+/// Markdown analysis: styled spans for the editor, block structure for the Formatted view, the
+/// outline and word counts. Everything comes from one parse, in time close to linear in the
+/// text whatever it holds.
+namespace core
+
+/// Block structure the Formatted view needs beyond the spans.
+@derive(Eq, Show)
+pub struct Structure {
+    /// Every top-level block, in order.
+    pub blocks: Vec<Range> = []
+    /// Start offsets of thematic breaks at any depth, sorted.
+    pub rules: Vec<u64> = []
+    /// Sorted offsets inside lines that are markup with nothing to show: setext underlines, the
+    /// fences of code blocks that have a body, and front matter fences.
+    pub collapsed: Vec<u64> = []
+    pub tables: Vec<Table> = []
+    /// Sorted by offset.
+    pub entities: Vec<Entity> = []
+    /// Headings in document order, for the outline.
+    pub headings: Vec<OutlineItem> = []
+}
+
+/// A character reference such as `&copy;` and the text it stands for.
+@derive(Eq, Show)
+pub struct Entity {
+    pub range: Range
+    pub text: str
+}
+
+@derive(Eq, Show)
+pub struct OutlineItem {
+    pub level: u8
+    pub title: str = ""
+    /// Where the heading starts.
+    pub offset: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stats {
+    pub words: u64 = 0
+}
+
+/// Words an average adult reads silently in a minute.
+priv const WORDS_PER_MINUTE: u64 = 238
+
+/// Estimated reading time, at least a minute.
+pub fn Stats.reading_minutes(s: Stats) -> u64 {
+    if s.words <= WORDS_PER_MINUTE { 1 } else { (s.words + WORDS_PER_MINUTE - 1) / WORDS_PER_MINUTE }
+}
+
+/// Counts words as UAX #29 separates them, without the front matter.
+pub fn stats(text: str) -> Stats {
+    let i = if front_matter(text) is .Some(front) { front.end } else { 0 }
+    let words: u64 = 0
+    while i < text.len() {
+        let end = next_word_end(text, i).at
+        if core.commonmark.has_alphanumeric(text, i, end) { words += 1 }
+        i = end
+    }
+    Stats { words }
+}
+
+/// Index of the heading whose section holds `offset`: the last one that starts at or before it.
+pub fn heading_at(headings: Vec<OutlineItem>, offset: u64) -> Option<u64> {
+    let n = std.slice.partition_point(headings.view_of(), { h => h.offset <= offset })
+    if n == 0 { .None } else { .Some(n - 1) }
+}
+
+/// The YAML front matter at the start of `text`, after a byte order mark if there is one, from its
+/// opening `---` to the end of its closing `---` or `...`. A `---` anywhere else is Markdown.
+pub fn front_matter(text: str) -> Option<Range> {
+    let b: [u8] = text
+    let open: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    if byte_run_end(b, open, '-') != open + 3 { return .None }
+    let first = line_end_after(b, open + 3)
+    for i in open + 3..first { if b[i] != ' ' && (b[i] < 9 || b[i] > 13 || b[i] == 11) { return .None } }
+    if first >= b.len { return .None }
+    let blank = first
+    while blank < b.len && (b[blank] == ' ' || b[blank] == 9 || b[blank] == 11 || b[blank] == 12) { blank += 1 }
+    if ends_line(b, blank) || front_matter_close(b, first) is .Some(_) { return .None }
+    let at = first
+    while at < b.len {
+        if front_matter_close(b, at) is .Some(end) { return .Some(Range.new(0, end)) }
+        at = line_end_after(b, at)
+    }
+    .None
+}
+
+priv fn front_matter_close(b: [u8], at: u64) -> Option<u64> {
+    if byte_run_end(b, at, '-') != at + 3 && byte_run_end(b, at, '.') != at + 3 { return .None }
+    let end = byte_run_end(b, at + 3, ' ')
+    if ends_line(b, end) { .Some(end) } else { .None }
+}
+
+priv fn byte_run_end(b: [u8], from: u64, c: u8) -> u64 {
+    let i = from
+    while i < b.len && b[i] == c { i += 1 }
+    i
+}
+
+priv fn ends_line(b: [u8], i: u64) -> bool { i >= b.len || b[i] == '\n' || b[i] == '\r' }
+
+/// The offset after the next `\n`.
+priv fn line_end_after(b: [u8], from: u64) -> u64 {
+    let nl = std.bytes.find_byte(b, from, b.len, '\n')
+    if nl < b.len { nl + 1 } else { nl }
+}
+
+/// Bits of a style in an edge, above the six for headings.
+priv const STRONG: u64 = 6
+priv const EMPHASIS: u64 = 7
+priv const STRIKETHROUGH: u64 = 8
+priv const CODE: u64 = 9
+priv const CODE_BLOCK: u64 = 10
+priv const LINK: u64 = 11
+priv const URL: u64 = 12
+priv const QUOTE: u64 = 13
+priv const SYNTAX: u64 = 14
+priv const LIST_MARKER: u64 = 15
+priv const HTML: u64 = 16
+priv const META: u64 = 17
+
+/// Overlapping styled ranges as their two ends: `offset << 6 | style bit << 1 | ends`.
+priv struct Layers {
+    edges: Vec<u64> = []
+}
+
+priv fn paint(mut layers: Layers, from: u64, to: u64, bit: u64) {
+    if from >= to { return }
+    layers.edges.push(from << 6 | bit << 1)
+    layers.edges.push(to << 6 | bit << 1 | 1)
+}
+
+/// Marks the `n` delimiters at each end of an element as syntax.
+priv fn paint_delimiters(mut layers: Layers, r: Range, n: u64) {
+    if r.len() < 2 * n { return }
+    paint(mut layers, r.start, r.start + n, SYNTAX)
+    paint(mut layers, r.end - n, r.end, SYNTAX)
+}
+
+/// Contiguous spans that cover `len` bytes, neighbours of one style merged.
+priv fn flatten(len: u64, mut layers: Layers) -> Vec<Span> {
+    layers.edges.sort_unstable()
+    let spans: Vec<Span> = Vec.with_capacity(layers.edges.len() / 2 + 1)
+    let open: [u64; 18] = [0; 18]
+    let mask: u64 = 0
+    let shown: u64 = 0
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < layers.edges.len() {
+        let at = layers.edges[i] >> 6
+        while i < layers.edges.len() && layers.edges[i] >> 6 == at {
+            let bit = layers.edges[i] >> 1 & 31
+            if layers.edges[i] & 1 == 0 {
+                open[bit] += 1
+                mask |= 1 << bit
+            } else {
+                open[bit] -= 1
+                if open[bit] == 0 { mask &= ~(1 << bit) }
+            }
+            i += 1
+        }
+        if mask != shown {
+            if at > start { spans.push(Span { range: Range.new(start, at), style: style_of(shown) }) }
+            start = at
+            shown = mask
+        }
+    }
+    if start < len || spans.is_empty() { spans.push(Span { range: Range.new(start, len), style: style_of(shown) }) }
+    spans
+}
+
+priv fn style_of(mask: u64) -> Style {
+    let heading: u8 = 0
+    for level in 0u64..6 { if mask >> level & 1 == 1 { heading = level.to_u8() + 1 } }
+    Style {
+        heading
+        strong: has(mask, STRONG)
+        emphasis: has(mask, EMPHASIS)
+        strikethrough: has(mask, STRIKETHROUGH)
+        code: has(mask, CODE)
+        code_block: has(mask, CODE_BLOCK)
+        link: has(mask, LINK)
+        url: has(mask, URL)
+        quote: has(mask, QUOTE)
+        syntax: has(mask, SYNTAX)
+        list_marker: has(mask, LIST_MARKER)
+        html: has(mask, HTML)
+        meta: has(mask, META)
+    }
+}
+
+priv fn has(mask: u64, bit: u64) -> bool { mask >> bit & 1 == 1 }
+
+/// An open link or image, and where its content ends so far.
+@derive(Copy)
+priv struct OpenLink {
+    kind: core.commonmark.LinkKind
+    end: u64
+}
+
+/// An open fenced block and its body so far.
+@derive(Copy)
+priv struct OpenFence {
+    range: Range
+    body: Range
+}
+
+/// What `analyze` collects on its way through the events. Offsets are into the whole text.
+priv struct Analyzer {
+    layers: Layers = Layers {}
+    structure: Structure = Structure {}
+    depth: u64 = 0
+    /// Bytes that are syntax unless content covers them: `>` in the prefix of a quoted line, since
+    /// one in code, HTML or a lazy line is text, and the backslash of an escape.
+    marks: Vec<u64> = []
+    content: Vec<Range> = []
+    /// What the events cover, apart from containers, when there are link definitions. The rest is
+    /// container prefixes and those definitions, which the parser reports nothing for.
+    covered: Vec<Range> = []
+    has_links: bool
+    links: Vec<OpenLink> = []
+    quote_depth: u64 = 0
+    /// The run of quote markers scanned last.
+    prefix: Range = Range { start: 0, end: 0 }
+    fence: Option<OpenFence> = Option.None
+    heading: Option<OutlineItem> = Option.None
+    table: Option<TableBuilder> = Option.None
+}
+
+/// Styled spans that cover `text` without gaps, and its block structure.
+pub fn analyze(text: str) -> (Vec<Span>, Structure) {
+    let b: [u8] = text
+    let front = front_matter(text)
+    let base = if front is .Some(f) { f.end } else { 0 }
+    let body = b[base..]
+    let p = core.commonmark.Parser.new(body)
+    let a = Analyzer { has_links: p.has_links() }
+    if front is .Some(f) { add_front_matter(mut a, b, f) }
+    while p.next(body) is .Some(e) {
+        let range = Range.new(e.start + base, e.end + base)
+        track(mut a, e, range)
+        if !e.ends { add_text(mut a, text, base, p, e, range) }
+        if a.table is .Some(_) {
+            // Taken out and put back, since a payload cannot be edited in place.
+            if std.mem.replace(mut a.table, .None) is .Some(builder) {
+                let table = builder
+                if table_event(mut table, p, body, e, range) {
+                    a.structure.tables.push(finish_table(move table))
+                } else {
+                    a.table = .Some(table)
+                }
+            }
+        }
+        if e.ends { leave(mut a, b, e.kind, range) } else { enter(mut a, b, p, e, range) }
+    }
+    paint_marks(mut a)
+    if a.has_links { add_definitions(mut a, b) }
+    a.structure.rules.sort_unstable()
+    a.structure.collapsed.sort_unstable()
+    let spans = flatten(b.len, mut a.layers)
+    (spans, a.structure)
+}
+
+priv fn add_front_matter(mut a: Analyzer, b: [u8], front: Range) {
+    let open = line_end_after(b, 0)
+    let shut = (std.bytes.rfind_byte(b[0..front.end], '\n') ?? 0) + 1
+    paint(mut a.layers, 0, front.end, CODE_BLOCK)
+    paint(mut a.layers, open, shut, META)
+    paint(mut a.layers, 0, open, SYNTAX)
+    paint(mut a.layers, shut, front.end, SYNTAX)
+    a.structure.blocks.push(front)
+    a.structure.collapsed.push(0)
+    a.structure.collapsed.push(shut)
+    a.covered.push(front)
+}
+
+/// Keeps the top-level blocks, the ends of open links and the covered ranges up to date.
+priv fn track(mut a: Analyzer, e: core.commonmark.Event, range: Range) {
+    let is_link = e.kind is .Link | .Image
+    if a.links.len() > 0 && !(e.ends && is_link) {
+        let last = a.links.len() - 1
+        if range.end > a.links[last].end { a.links[last].end = range.end }
+    }
+    if e.ends {
+        if a.depth > 0 { a.depth -= 1 }
+        return
+    }
+    if a.depth == 0 { a.structure.blocks.push(range) }
+    if e.kind.is_element() { a.depth += 1 }
+    if a.has_links && !(e.kind is .BlockQuote | .List | .ListItem | .FootnoteDefinition) {
+        // Most events extend the last range or sit in it, which leaves about one per block.
+        let n = a.covered.len()
+        if n > 0 && a.covered[n - 1].start <= range.start && range.start <= a.covered[n - 1].end {
+            if range.end > a.covered[n - 1].end { a.covered[n - 1].end = range.end }
+        } else {
+            a.covered.push(range)
+        }
+    }
+}
+
+/// Handles the events that carry text.
+priv fn add_text(mut a: Analyzer, text: str, base: u64, p: core.commonmark.Parser, e: core.commonmark.Event, range: Range) {
+    let b: [u8] = text
+    let node = p.nodes[e.node]
+    let is_text = false
+    match e.kind {
+        .Text | .Entity | .Spaces | .Backslash => {
+            is_text = true
+            // One at the end of an ATX heading can take a trailing tab or form feed into its range.
+            // It is drawn as its source then.
+            if e.kind is .Entity && b[range.end - 1] == ';' {
+                a.structure.entities.push(Entity { range, text: unbreak(p.text_of(b[base..], node)) })
+            }
+            if range.start > 0 && b[range.start - 1] == '\\' && range.start < b.len && core.commonmark.is_ascii_punct(b[range.start]) {
+                a.marks.push(range.start - 1)
+            }
+            if !range.is_empty() { a.content.push(range) }
+        }
+        .Code | .InlineHtml => {
+            if has_prefixed_line(b, range) {
+                add_content_lines(mut a.content, b, range, p.text_of(b[base..], node), e.kind is .Code)
+            } else {
+                a.content.push(range)
+            }
+        }
+        .Html => { if !range.is_empty() { a.content.push(range) } }
+        .SoftBreak | .HardBreak => {}
+        _ => return,
+    }
+    let is_break = e.kind is .SoftBreak | .HardBreak
+    if !is_break && a.fence is .Some(f) {
+        a.fence = .Some(OpenFence { range: f.range, body: Range.new(f.body.start, range.end) })
+    }
+    if (is_text || is_break || e.kind is .Code) && std.mem.replace(mut a.heading, .None) is .Some(open) {
+        let heading = open
+        if is_break {
+            heading.title.push(" ")
+        } else if e.kind is .Text {
+            push_flat(mut heading.title, text[range.start..range.end])
+        } else {
+            push_flat(mut heading.title, p.text_of(b[base..], node))
+        }
+        a.heading = .Some(heading)
+    }
+}
+
+/// The markup at the start of an element, or of an item without an end.
+priv fn enter(mut a: Analyzer, b: [u8], p: core.commonmark.Parser, e: core.commonmark.Event, range: Range) {
+    let node = p.nodes[e.node]
+    match e.kind {
+        .Table => {
+            let (from, to) = p.tables[node.n]
+            a.table = .Some(table_builder(range, p.aligns.view_of()[from..to]))
+        }
+        .Heading => {
+            a.heading = .Some(OutlineItem { level: node.n.to_u8(), offset: range.start })
+            paint(mut a.layers, range.start, range.end, node.n - 1)
+            enter_heading(mut a, b, range)
+        }
+        .Strong => {
+            paint(mut a.layers, range.start, range.end, STRONG)
+            paint_delimiters(mut a.layers, range, 2)
+        }
+        .Emphasis => {
+            paint(mut a.layers, range.start, range.end, EMPHASIS)
+            paint_delimiters(mut a.layers, range, 1)
+        }
+        .Strikethrough => {
+            paint(mut a.layers, range.start, range.end, STRIKETHROUGH)
+            paint_delimiters(mut a.layers, range, byte_run_end(b[..range.end], range.start, '~') - range.start)
+        }
+        .Code => {
+            paint(mut a.layers, range.start, range.end, CODE)
+            paint_delimiters(mut a.layers, range, byte_run_end(b[..range.end], range.start, '`') - range.start)
+        }
+        .IndentedCode => paint(mut a.layers, range.start, range.end, CODE_BLOCK),
+        .FencedCode => {
+            paint(mut a.layers, range.start, range.end, CODE_BLOCK)
+            let first = line_end_after(b[..range.end], range.start)
+            paint(mut a.layers, range.start, first, SYNTAX)
+            a.fence = .Some(OpenFence { range, body: Range.new(first, first) })
+        }
+        .Link | .Image => {
+            paint(mut a.layers, range.start, range.end, LINK)
+            let open: u64 = if b[range.start] == '!' { 2 } else { 1 }
+            if node.link is .Inline {
+                if b[range.end - 1] == ')' && std.bytes.rfind(b[range.start..range.end], "](") is .Some(mid) {
+                    paint(mut a.layers, range.start, range.start + open, SYNTAX)
+                    paint(mut a.layers, range.start + mid, range.end, URL)
+                    paint(mut a.layers, range.start + mid, range.end, SYNTAX)
+                }
+            } else if node.link is .Autolink | .Email {
+                paint(mut a.layers, range.start, range.start + 1, SYNTAX)
+                paint(mut a.layers, range.end - 1, range.end, SYNTAX)
+            }
+            a.links.push(OpenLink { kind: node.link, end: range.start + open })
+        }
+        .BlockQuote => enter_quote(mut a, b, range),
+        .ListItem => enter_item(mut a, b, range),
+        .FootnoteDefinition => {
+            let start = core.commonmark.skip_whitespace(b, range.start, range.end)
+            if start < range.end {
+                let label = std.bytes.find(b, start, range.end, "]:")
+                if label < range.end { a.covered.push(Range.new(start, label + 2)) }
+            }
+        }
+        .HardBreak => { if range.start < b.len && b[range.start] == '\\' { paint(mut a.layers, range.start, range.start + 1, SYNTAX) } }
+        .TaskMarker => paint(mut a.layers, range.start, range.end, LIST_MARKER),
+        .Rule => {
+            a.structure.rules.push(range.start)
+            paint(mut a.layers, range.start, range.end, SYNTAX)
+        }
+        .Html | .InlineHtml => paint(mut a.layers, range.start, range.end, HTML),
+        _ => {}
+    }
+}
+
+/// Marks a setext underline, or the hashes of an ATX heading and the spaces after them.
+priv fn enter_heading(mut a: Analyzer, b: [u8], range: Range) {
+    let end = core.commonmark.trim_whitespace(b, range.start, range.end)
+    if std.bytes.rfind_byte(b[range.start..end], '\n') is .Some(nl) {
+        paint(mut a.layers, range.start + nl + 1, range.end, SYNTAX)
+        a.structure.collapsed.push(range.start + nl + 1)
+        return
+    }
+    let slice = b[..range.end]
+    let start = core.commonmark.skip_whitespace(b, range.start, range.end)
+    paint(mut a.layers, start, byte_run_end(slice, byte_run_end(slice, start, '#'), ' '), SYNTAX)
+}
+
+/// Collects the quote markers of a quote's lines.
+priv fn enter_quote(mut a: Analyzer, b: [u8], range: Range) {
+    paint(mut a.layers, range.start, range.end, QUOTE)
+    a.quote_depth += 1
+    if a.quote_depth > 1 {
+        // The outer quote took every line but the rest of the one this starts on.
+        if !a.prefix.contains(range.start) { a.prefix = Range.new(range.start, mark_quote_prefix(mut a.marks, b, range)) }
+        return
+    }
+    let line = range.start
+    while line < range.end {
+        let end = mark_quote_prefix(mut a.marks, b, Range.new(line, range.end))
+        if line == range.start { a.prefix = Range.new(line, end) }
+        line = line_end_after(b[..range.end], end)
+    }
+}
+
+/// Adds every `>` in the run of blanks and `>` at the start of `line` and returns its end.
+priv fn mark_quote_prefix(mut marks: Vec<u64>, b: [u8], line: Range) -> u64 {
+    let i = line.start
+    while i < line.end && (b[i] == ' ' || b[i] == '\t' || b[i] == '>') {
+        if b[i] == '>' { marks.push(i) }
+        i += 1
+    }
+    i
+}
+
+/// Marks an item's bullet or number. The range of an item indented with a tab can start at the end
+/// of the line before, or at the `>` of its quote.
+priv fn enter_item(mut a: Analyzer, b: [u8], range: Range) {
+    let start = range.start
+    while start < range.end && (b[start] == ' ' || b[start] == '\t' || b[start] == '\r' || b[start] == '\n' || b[start] == '>') { start += 1 }
+    let end = start
+    while end < range.end && b[end] >= '0' && b[end] <= '9' { end += 1 }
+    if end < range.end {
+        let c = b[end]
+        if end == start {
+            if c == '-' || c == '*' || c == '+' { end += 1 }
+        } else if c == '.' || c == ')' {
+            end += 1
+        }
+    }
+    a.covered.push(Range.new(start, end))
+    paint(mut a.layers, start, end, LIST_MARKER)
+}
+
+/// The markup at the end of an element.
+priv fn leave(mut a: Analyzer, b: [u8], kind: core.commonmark.Kind, range: Range) {
+    match kind {
+        .Heading => {
+            if std.mem.replace(mut a.heading, .None) is .Some(heading) { a.structure.headings.push(heading) }
+        }
+        .BlockQuote => { a.quote_depth -= 1 }
+        .FencedCode => leave_fence(mut a, b),
+        .Link | .Image => leave_link(mut a, b, range),
+        _ => {}
+    }
+}
+
+priv fn leave_fence(mut a: Analyzer, b: [u8]) {
+    let .Some(fence) = a.fence else { return }
+    a.fence = .None
+    let from = fence.body.end
+    let end = fence.range.end
+    while end > from && b[end - 1] == '\n' { end -= 1 }
+    // What follows the body is the closing fence and its indentation, after any quote markers.
+    let close = from
+    while close < end && b[close] != '`' && b[close] != '~' { close += 1 }
+    let closed = close < end
+    if closed {
+        while close > from && (b[close - 1] == ' ' || b[close - 1] == '\t') { close -= 1 }
+        paint(mut a.layers, close, end, SYNTAX)
+    }
+    // An empty block keeps its fences, so it can be seen and clicked.
+    if fence.body.is_empty() { return }
+    a.structure.collapsed.push(fence.range.start)
+    if closed { a.structure.collapsed.push(from) }
+}
+
+/// A reference link shows only its text: the brackets and the label after it are syntax.
+priv fn leave_link(mut a: Analyzer, b: [u8], range: Range) {
+    let link = a.links[a.links.len() - 1]
+    a.links.truncate(a.links.len() - 1)
+    if !(link.kind is .Reference | .Collapsed | .Shortcut) { return }
+    let open: u64 = if b[range.start] == '!' { 2 } else { 1 }
+    paint(mut a.layers, range.start, range.start + open, SYNTAX)
+    paint(mut a.layers, link.end, range.end, SYNTAX)
+    // The parser's range of a collapsed reference stops before its `[]`.
+    if link.kind is .Collapsed && !b[range.start..range.end].ends_with("][]") && b[range.end..].starts_with("[]") {
+        paint(mut a.layers, range.end, range.end + 2, SYNTAX)
+        a.covered.push(Range.new(range.end, range.end + 2))
+    }
+}
+
+/// Paints the marks that no content covers.
+priv fn paint_marks(mut a: Analyzer) {
+    if a.marks.is_empty() { return }
+    a.marks.sort_unstable()
+    let sorted = true
+    for i in 1..a.content.len() { if a.content[i].start < a.content[i - 1].start { sorted = false } }
+    if !sorted { a.content.sort_by { x, y => if x.start == y.start { x.end.cmp(y.end) } else { x.start.cmp(y.start) } } }
+    let next: u64 = 0
+    let last: u64 = 0
+    let first = true
+    for at in a.marks {
+        if !first && at == last { continue }
+        first = false
+        last = at
+        while next < a.content.len() && a.content[next].start <= at { next += 1 }
+        if next == 0 || a.content[next - 1].end <= at { paint(mut a.layers, at, at + 1, SYNTAX) }
+    }
+}
+
+/// Marks link reference definitions as syntax, and as blocks where no other block holds them.
+/// They are what `covered` leaves out, bar whitespace and quote markers.
+priv fn add_definitions(mut a: Analyzer, b: [u8]) {
+    // A definition is in one top-level block or between them.
+    for block in a.structure.blocks {
+        a.covered.push(Range.new(block.start, block.start))
+        a.covered.push(Range.new(block.end, block.end))
+    }
+    a.covered.push(Range.new(b.len, b.len))
+    a.covered.sort_by { x, y => x.start.cmp(y.start) }
+    let top: Vec<Range> = []
+    let next: u64 = 0
+    let at: u64 = 0
+    for r in a.covered {
+        if r.start > at {
+            let start = core.commonmark.skip_whitespace(b, at, r.start, '>')
+            let end = core.commonmark.trim_whitespace(b, at, r.start)
+            if start < r.start {
+                paint_lines(mut a.layers, b, start, end)
+                while next < a.structure.blocks.len() && a.structure.blocks[next].end <= start { next += 1 }
+                if next == a.structure.blocks.len() || a.structure.blocks[next].start >= end { top.push(Range.new(start, end)) }
+            }
+        }
+        if r.end > at { at = r.end }
+    }
+    if top.is_empty() { return }
+    a.structure.blocks.append_copy(top)
+    a.structure.blocks.sort_by { x, y => x.start.cmp(y.start) }
+}
+
+/// Paints each line of `b[from..to]` as syntax, past its container prefix.
+priv fn paint_lines(mut layers: Layers, b: [u8], from: u64, to: u64) {
+    let line = from
+    while line < to {
+        let next = line_end_after(b[..to], line)
+        let start = core.commonmark.skip_whitespace(b, line, next, '>')
+        paint(mut layers, start, core.commonmark.trim_whitespace(b, start, next), SYNTAX)
+        line = next
+    }
+}
+
+/// `text` with each line break as a space, so decoded text such as `&#10;` cannot break the drawn
+/// line. Other whitespace keeps its width and wrapping.
+priv fn unbreak(move text: str) -> str {
+    if next_flat_break(text, 0, false) == text.len() { return text }
+    let out = ""
+    push_replacing_breaks(mut out, text, false)
+    out
+}
+
+/// Appends `text` with every vertical space as a space, so an outline title stays on one line.
+priv fn push_flat(mut out: str, text: str) { push_replacing_breaks(mut out, text, true) }
+
+priv fn push_replacing_breaks(mut out: str, text: str, vertical: bool) {
+    let from: u64 = 0
+    loop {
+        let at = next_flat_break(text, from, vertical)
+        let part: view str = text[from..at]
+        out.push(part)
+        if at == text.len() { break }
+        out.push(" ")
+        from = at + std.text.decode_char(text, at).len
+    }
+}
+
+priv fn next_flat_break(text: str, from: u64, vertical: bool) -> u64 {
+    let b: [u8] = text
+    let i = from
+    while i < b.len {
+        let c = b[i]
+        if c == '\n' || c == '\r' || (vertical && (c == 11 || c == 12)) { return i }
+        if c == 0xC2 && b[i + 1] == 0x85 { return i }
+        if c == 0xE2 && b[i + 1] == 0x80 && (b[i + 2] | 1) == 0xA9 { return i }
+        i += 1
+    }
+    i
+}
+
+/// Whether a line of `b[range]` after its first starts like a container prefix.
+priv fn has_prefixed_line(b: [u8], range: Range) -> bool {
+    let i = range.start
+    while i + 1 < range.end {
+        i = std.bytes.find_byte2(b, i, range.end - 1, '\n', '\r')
+        if i + 1 >= range.end { return false }
+        i += 1
+        if b[i] == ' ' || b[i] == '\t' || b[i] == '>' { return true }
+    }
+    false
+}
+
+/// A line of a code span or inline HTML and the separator that follows it in the parser's text.
+@derive(Copy)
+priv struct ContentLine {
+    start: u64
+    end: u64
+    /// Where the next line starts.
+    next: u64
+}
+
+/// Adds the parts of `b[range]` that are content. The parser drops each later line's container
+/// prefix from `shown`, so aligning the two recovers how much of each line that was.
+priv fn add_content_lines(mut content: Vec<Range>, b: [u8], range: Range, shown: str, code: bool) {
+    let ticks = if code { byte_run_end(b[..range.end], range.start, '`') - range.start } else { 0 }
+    let lines: Vec<ContentLine> = []
+    let start = range.start + ticks
+    let end = range.end - ticks
+    let i = start
+    while i < end {
+        if b[i] != '\n' && b[i] != '\r' {
+            i += 1
+            continue
+        }
+        let next = if !code && b[i] == '\r' && i + 1 < b.len && b[i + 1] == '\n' { i + 2 } else { i + 1 }
+        lines.push(ContentLine { start, end: i, next })
+        i = next
+        start = i
+    }
+    lines.push(ContentLine { start, end, next: end })
+
+    // The parser trims one space from each end of a code span, and `shown` does not say if it did.
+    let skips: Option<Vec<u64>> = .None
+    if !code || !is_padded(shown) { skips = align_lines(b, lines, shown, code) }
+    if skips is .None && code {
+        let padded = " $shown "
+        if is_padded(padded) { skips = align_lines(b, lines, padded, code) }
+    }
+    let .Some(found) = skips else {
+        content.push(range)
+        return
+    }
+    for j in 0..lines.len() {
+        let from = if j == 0 { range.start } else { lines[j].start + found[j] }
+        let to = if j + 1 < lines.len() { lines[j + 1].start } else { range.end }
+        if from < to { content.push(Range.new(from, to)) }
+    }
+}
+
+/// Whether the parser would trim a space from each end of this code.
+priv fn is_padded(s: str) -> bool {
+    s.starts_with(" ") && s.ends_with(" ") && byte_run_end(s, 0, ' ') < s.len()
+}
+
+/// Past this many ways to align a line the scan gives up, which only lines of nothing but prefix
+/// bytes cause. It keeps the work linear.
+priv const MAX_ALIGNMENTS: u64 = 8
+
+/// One way to align a line: the offset in the target after it, the bytes skipped, and the state
+/// of the line before that it extends.
+@derive(Copy)
+priv struct Alignment {
+    end: u64
+    skip: u64
+    from: u64
+}
+
+/// How many leading prefix bytes to drop from each line after the first so that the rest spells
+/// `target`.
+priv fn align_lines(b: [u8], lines: Vec<ContentLine>, target: [u8], code: bool) -> Option<Vec<u64>> {
+    let states: Vec<Alignment> = []
+    // Where each line's states start in `states`.
+    let levels: Vec<u64> = []
+    for j in 0..lines.len() {
+        let line = lines[j]
+        let text = b[line.start..line.end]
+        let most: u64 = 0
+        if j > 0 { while most < text.len && (text[most] == ' ' || text[most] == '\t' || text[most] == '>') { most += 1 } }
+        let first = states.len()
+        let from: u64 = if j == 0 { 0 } else { levels[j - 1] }
+        let count: u64 = if j == 0 { 1 } else { first - from }
+        let sep = line.next - line.end
+        for k in 0..count {
+            let at = if j == 0 { 0 } else { states[from + k].end }
+            let skip = most + 1
+            while skip > 0 {
+                skip -= 1
+                let end = at + text.len - skip + sep
+                if end > target.len { break }
+                if !std.bytes.eq(target[at..end - sep], text[skip..]) { continue }
+                let same = sep == 0 || (if code { target[end - 1] == ' ' } else { std.bytes.eq(target[end - sep..end], b[line.end..line.next]) })
+                if !same { continue }
+                let known = false
+                for s in first..states.len() { if states[s].end == end { known = true } }
+                if known { continue }
+                if states.len() - first == MAX_ALIGNMENTS { return .None }
+                states.push(Alignment { end, skip, from: k })
+            }
+        }
+        if states.len() == first { return .None }
+        levels.push(first)
+    }
+    let last = levels[levels.len() - 1]
+    let at = last
+    while at < states.len() && states[at].end != target.len { at += 1 }
+    if at == states.len() { return .None }
+    let skips: Vec<u64> = Vec.filled(lines.len(), 0)
+    let j = lines.len()
+    while j > 0 {
+        j -= 1
+        skips[j] = states[at].skip
+        if j > 0 { at = levels[j - 1] + states[at].from }
+    }
+    .Some(skips)
+}

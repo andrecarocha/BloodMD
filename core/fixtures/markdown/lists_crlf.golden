@@ -1,0 +1,166 @@
+words 38 minutes 1
+span 0..1 list_marker
+span 1..5 plain
+span 5..6 list_marker
+span 6..12 plain
+span 12..13 list_marker
+span 13..17 plain
+span 17..18 list_marker
+span 18..24 plain
+span 24..26 list_marker
+span 26..32 plain
+span 32..34 list_marker
+span 34..40 plain
+span 40..43 list_marker
+span 43..51 plain
+span 51..52 list_marker
+span 52..62 plain
+span 62..63 list_marker
+span 63..83 plain
+span 83..84 list_marker
+span 84..86 plain
+span 86..87 list_marker
+span 87..103 plain
+span 103..104 list_marker
+span 104..125 plain
+span 125..126 list_marker
+span 126..132 plain
+span 132..133 list_marker
+span 133..141 plain
+span 141..142 list_marker
+span 142..148 plain
+span 148..149 list_marker
+span 149..155 plain
+span 155..157 list_marker
+span 157..194 plain
+span 194..195 list_marker
+span 195..237 plain
+span 237..239 list_marker
+span 239..248 plain
+span 248..249 list_marker
+span 249..253 plain
+span 253..254 list_marker
+span 254..258 plain
+block 0..12
+block 12..17
+block 17..24
+block 24..40
+block 40..51
+block 51..110
+block 110..123
+block 125..155
+block 155..188
+block 188..194
+block 194..210
+block 210..229
+block 231..237
+block 237..248
+block 248..253
+block 253..258
+line 0 0..3 text active 0..3
+  replace 0..1 "•"
+  shown "• a"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 1 5..8 text active 0..3 selected 0..3
+  replace 0..1 "•"
+  shown "• b"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 2 10..10 source active 0..3 selected 0..3
+line 3 12..15 text active 3..4 selected 0..3
+  replace 0..1 "•"
+  shown "• c"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 4 17..20 text active 4..6 selected 3..4
+  replace 0..1 "•"
+  shown "• d"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 5 22..22 source active 4..6 selected 4..6
+line 6 24..30 source active 6..8 selected 4..6
+line 7 32..38 source active 6..8 selected 6..8
+line 8 40..47 source active 8..10 selected 6..8
+line 9 49..49 source active 8..10 selected 8..10
+line 10 51..58 text active 10..22 selected 8..10
+  replace 0..1 "•"
+  shown "• loose"
+  to_display 0 3 4 5 6 7 8 9
+  to_buffer 0 1 1 1 2 3 4 5 6 7
+line 11 60..60 source active 10..22 selected 10..22
+line 12 62..69 text active 10..22 selected 10..22
+  replace 0..1 "•"
+  shown "• items"
+  to_display 0 3 4 5 6 7 8 9
+  to_buffer 0 1 1 1 2 3 4 5 6 7
+line 13 71..71 source active 10..22 selected 10..22
+line 14 73..79 source active 10..22 selected 10..22
+line 15 81..81 source active 10..22 selected 10..22
+line 16 83..84 text active 10..22 selected 10..22
+  replace 0..1 "•"
+  shown "•"
+  to_display 0 3
+  to_buffer 0 1 1 1
+line 17 86..99 text active 10..22 selected 10..22
+  replace 0..1 "•"
+  shown "• after empty"
+  to_display 0 3 4 5 6 7 8 9 10 11 12 13 14 15
+  to_buffer 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12 13
+line 18 101..101 source active 10..22 selected 10..22
+line 19 103..104 text active 10..22 selected 10..22
+  replace 0..1 "•"
+  shown "•"
+  to_display 0 3
+  to_buffer 0 1 1 1
+line 20 106..106 source active 10..22 selected 10..22
+line 21 108..121 source active 10..22 selected 10..22
+line 22 123..123 source active 22..23 selected 10..22
+line 23 125..128 text active 23..28 selected 22..23
+  replace 0..1 "•"
+  shown "• a"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 24 130..135 text active 23..28 selected 23..28
+  replace 2..3 "•"
+  shown "  • b"
+  to_display 0 1 2 5 6 7
+  to_buffer 0 1 2 3 3 3 4 5
+line 25 137..144 text active 23..28 selected 23..28
+  replace 4..5 "•"
+  shown "    • c"
+  to_display 0 1 2 3 4 7 8 9
+  to_buffer 0 1 2 3 4 5 5 5 6 7
+line 26 146..151 text active 23..28 selected 23..28
+  replace 2..3 "•"
+  shown "  • d"
+  to_display 0 1 2 5 6 7
+  to_buffer 0 1 2 3 3 3 4 5
+line 27 153..153 source active 23..28 selected 23..28
+line 28 155..162 source active 28..31 selected 23..28
+line 29 164..184 source active 28..31 selected 28..31
+line 30 186..186 source active 28..31 selected 28..31
+line 31 188..192 source active 31..32 selected 28..31
+line 32 194..206 text active 32..34 selected 31..32
+  replace 0..1 "•"
+  shown "• interrupts"
+  to_display 0 3 4 5 6 7 8 9 10 11 12 13 14
+  to_buffer 0 1 1 1 2 3 4 5 6 7 8 9 10 11 12
+line 33 208..208 source active 32..34 selected 32..34
+line 34 210..214 source active 34..36 selected 32..34
+line 35 216..227 source active 34..36 selected 34..36
+line 36 229..229 source active 36..37 selected 34..36
+line 37 231..235 source active 37..38 selected 36..37
+line 38 237..244 source active 38..40 selected 37..38
+line 39 246..246 source active 38..40 selected 38..40
+line 40 248..251 text active 40..41 selected 38..40
+  replace 0..1 "•"
+  shown "• a"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 41 253..256 text active 41..42 selected 40..41
+  replace 0..1 "•"
+  shown "• b"
+  to_display 0 3 4 5
+  to_buffer 0 1 1 1 2 3
+line 42 258..258 source active 42..43 selected 41..42

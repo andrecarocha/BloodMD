@@ -1,0 +1,85 @@
+namespace mac
+
+/// Something that happened outside the window's own input.
+@derive(Eq, Show)
+pub enum Event {
+    /// A menu item was chosen, by click or shortcut.
+    Command(u64)
+    /// Finder, the Dock or `open` asked for this file.
+    Open(str)
+    /// The system switched between light and dark.
+    Appearance
+    /// The alert shown with `token` was answered with the button at `button`, or ended without an
+    /// answer if there is no such button.
+    Answer { token: u64, button: u64 }
+    /// The Dock icon was clicked while no window was showing.
+    Reopen
+}
+
+pub extern service Sys {
+    fn start() -> i32 = "bloodmd_mac_start"
+    fn next(mut kind: u32, mut a: u64, mut b: u64, mut text: [u8]) -> i64 = "bloodmd_mac_next"
+    fn set_menus(spec: [u8]) = "bloodmd_mac_set_menus"
+    fn disable(ids: [u64]) = "bloodmd_mac_disable"
+    fn need_window(ids: [u64]) = "bloodmd_mac_need_window"
+    fn is_dark() -> bool = "bloodmd_mac_is_dark"
+    fn bring_front(host: u64) = "bloodmd_mac_bring_front"
+    fn set_document(host: u64, edited: bool, path: [u8]) = "bloodmd_mac_set_document"
+    fn alert(host: u64, token: u64, critical: bool, title: [u8], detail: [u8], buttons: [u8]) -> bool = "bloodmd_mac_alert"
+}
+
+/// The part of `Sys` that shows things on a window, apart so tests can stand in for AppKit.
+pub service Desk {
+    fn bring_front(host: u64)
+    /// Shows an alert on window `host`. Its buttons are split by newlines, the default first.
+    fn alert(host: u64, token: u64, critical: bool, title: str, detail: str, buttons: str) -> bool
+}
+
+pub layer Desk.Live: Desk needs { Sys } {
+    fn bring_front(host: u64) { Sys.bring_front(host) }
+    fn alert(host: u64, token: u64, critical: bool, title: str, detail: str, buttons: str) -> bool {
+        Sys.alert(host, token, critical, title, detail, buttons)
+    }
+}
+
+/// The command a menu shortcut put in the text `ui` delivers. It starts with U+FDD0, which is not a
+/// character, so typing can't make one.
+pub fn command_in(text: str) -> Option<u64> {
+    if !text.starts_with("\u{FDD0}") { return .None }
+    (try std.num.parse_u64(text[3..])).ok()
+}
+
+/// The one call that other threads may make: it only writes a byte to a pipe.
+pub shareable extern service Wake {
+    /// Makes the pipe `Sys.start` returned readable.
+    fn wake() = "bloodmd_mac_wake"
+}
+
+/// Font specs for `Runner.font` that load the system font's italics.
+pub const ITALIC: str = "/bloodmd/system-italic"
+pub const SEMIBOLD_ITALIC: str = "/bloodmd/system-semibold-italic"
+pub const BOLD_ITALIC: str = "/bloodmd/system-bold-italic"
+
+/// The longest path macOS accepts, with room for the terminator.
+priv const PATH_MAX: u64 = 1024
+
+/// Takes the next waiting event. Call until `.None` each time the pipe wakes the app.
+pub fn next_event() -> Option<Event> needs { Sys } {
+    let kind: u32 = 0
+    let a: u64 = 0
+    let b: u64 = 0
+    let text: Vec<u8> = Vec.filled(PATH_MAX, 0)
+    loop {
+        let n = Sys.next(mut kind, mut a, mut b, mut text)
+        if n < 0 { return .None }
+        match kind {
+            1 => return .Some(.Command(a))
+            // Blood strings are UTF-8, so a path that is not cannot be opened.
+            2 => try { return .Some(.Open(std.text.from_utf8_slice(text[0..n.to_u64()])?)) } catch { std.Malformed => {} }
+            3 => return .Some(.Appearance)
+            4 => return .Some(.Answer { token: a, button: b })
+            5 => return .Some(.Reopen)
+            _ => {}
+        }
+    }
+}

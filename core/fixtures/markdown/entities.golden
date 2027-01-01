@@ -1,0 +1,106 @@
+words 41 minutes 1
+span 0..73 plain
+span 73..74 code,syntax
+span 74..79 code
+span 79..80 code,syntax
+span 80..167 plain
+span 167..168 link,syntax
+span 168..169 link
+span 169..179 link,url,syntax
+span 179..180 plain
+span 180..182 strong,syntax
+span 182..186 strong
+span 186..188 strong,syntax
+span 188..201 plain
+span 201..203 h1,syntax
+span 203..217 h1
+span 217..218 plain
+span 218..221 h2,syntax
+span 221..241 h2
+span 241..246 plain
+span 246..260 code_block
+block 0..200
+block 201..217
+block 218..241
+block 246..260
+heading 1 201 "a b c"
+heading 2 218 "d e …"
+entity 2..7 "&"
+entity 9..15 "©"
+entity 16..22 "©"
+entity 23..29 "©"
+entity 30..35 " "
+entity 36..41 " "
+entity 42..50 " "
+entity 51..57 " "
+entity 58..64 " "
+entity 81..85 "�"
+entity 86..94 "�"
+entity 95..105 "�"
+entity 118..128 "�"
+entity 134..139 "&"
+entity 140..147 "fj"
+entity 148..163 "≂̸"
+entity 182..186 "<"
+entity 189..194 "A"
+entity 194..199 "B"
+entity 204..209 " "
+entity 210..215 " "
+entity 222..230 " "
+entity 232..240 "…"
+line 0 0..80 text active 0..3
+  replace 2..7 "&"
+  replace 9..15 "©"
+  replace 16..22 "©"
+  replace 23..29 "©"
+  replace 30..35 " "
+  replace 36..41 " "
+  replace 42..50 " "
+  replace 51..57 " "
+  replace 58..64 " "
+  replace 73..74 ""
+  replace 79..80 ""
+  shown "AT&T © © ©           &bogus; &amp;"
+  to_display 0 1 2 2 2 2 2 3 4 5 5 5 5 5 5 7 8 8 8 8 8 8 10 11 11 11 11 11 11 13 14 14 14 14 14 15 16 16 16 16 16 17 18 18 18 18 18 18 18 18 19 20 20 20 20 20 20 22 23 23 23 23 23 23 26 27 28 29 30 31 32 33 34 35 35 36 37 38 39 40 40
+  to_buffer 0 1 2 7 8 9 15 15 16 22 22 23 29 29 30 35 36 41 42 50 51 57 57 58 64 64 64 65 66 67 68 69 70 71 72 73 75 76 77 78 79
+line 1 81..166 text active 0..3 selected 0..3
+  replace 0..4 "�"
+  replace 5..13 "�"
+  replace 14..24 "�"
+  replace 37..47 "�"
+  replace 53..58 "&"
+  replace 59..66 "fj"
+  replace 67..82 "≂̸"
+  shown "� � � &#12345678; � &amp & fj ≂̸ &;"
+  to_display 0 0 0 0 3 4 4 4 4 4 4 4 4 7 8 8 8 8 8 8 8 8 8 8 11 12 13 14 15 16 17 18 19 20 21 22 23 24 24 24 24 24 24 24 24 24 24 27 28 29 30 31 32 33 33 33 33 33 34 35 35 35 35 35 35 35 37 38 38 38 38 38 38 38 38 38 38 38 38 38 38 38 43 44 45 46
+  to_buffer 0 4 4 4 5 13 13 13 14 24 24 24 25 26 27 28 29 30 31 32 33 34 35 36 37 47 47 47 48 49 50 51 52 53 58 59 66 66 67 82 82 82 82 82 83 84 85
+line 2 167..199 text active 0..3 selected 0..3
+  replace 0..1 ""
+  replace 2..12 ""
+  replace 13..15 ""
+  replace 15..19 "<"
+  replace 19..21 ""
+  replace 22..27 "A"
+  replace 27..32 "B"
+  shown "x < AB"
+  to_display 0 0 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 2 2 3 3 3 4 4 4 4 4 5 5 5 5 5 6
+  to_buffer 1 2 13 21 22 27 32
+line 3 200..200 source active 3..4 selected 0..3
+line 4 201..216 text active 4..5 selected 3..4 heading 0
+  replace 0..2 ""
+  replace 3..8 " "
+  replace 9..14 " "
+  shown "a b c"
+  to_display 0 0 0 1 1 1 1 1 2 3 3 3 3 3 4 5
+  to_buffer 2 3 8 9 14 15
+line 5 217..217 source active 5..6 selected 4..5 heading 0
+line 6 218..240 text active 6..7 selected 5..6 heading 1
+  replace 0..3 ""
+  replace 4..12 " "
+  replace 14..22 "…"
+  shown "d e …"
+  to_display 0 0 0 0 1 1 1 1 1 1 1 1 2 3 4 4 4 4 4 4 4 4 7
+  to_buffer 3 4 12 13 14 22 22 22
+line 7 241..241 source active 7..8 selected 6..7 heading 1
+line 8 242..259 source active 8..9 selected 7..8 heading 1
+line 9 260..260 source active 9..10 selected 8..9 heading 1

@@ -1,0 +1,160 @@
+/// Colors and typography. Follows the system light/dark appearance.
+namespace bloodmd
+
+@derive(Copy)
+pub struct Theme {
+    pub dark: bool
+    pub background: ui.Color
+    pub sidebar_background: ui.Color
+    pub border: ui.Color
+    pub text: ui.Color
+    pub text_muted: ui.Color
+    /// Secondary copy that must stay readable, such as the find count.
+    pub text_secondary: ui.Color
+    pub syntax: ui.Color
+    pub heading: ui.Color
+    pub accent: ui.Color
+    pub link: ui.Color
+    pub code_text: ui.Color
+    pub code_background: ui.Color
+    /// Front matter text, quieter than code but readable on its band.
+    pub meta: ui.Color
+    pub quote: ui.Color
+    pub cursor: ui.Color
+    pub selection: ui.Color
+    /// Selection in a window or editor without the keyboard, as AppKit greys it.
+    pub selection_inactive: ui.Color
+    /// Window title in a window that isn't key.
+    pub title_inactive: ui.Color
+    pub hover: ui.Color
+    pub find_match: ui.Color
+    pub find_current: ui.Color
+    pub find_current_text: ui.Color
+}
+
+pub const BODY_SIZE: f32 = 16.0
+/// Line height as a multiple of font size.
+pub const LINE_HEIGHT: f32 = 1.6
+/// About 70 characters, the classic comfortable measure for long-form reading and writing.
+pub const MAX_TEXT_WIDTH: f32 = 720.0
+
+/// Font slots for the faces `ui` does not have. `FACES` registers them at startup.
+pub const FACE_ITALIC: u8 = 16
+pub const FACE_SEMIBOLD_ITALIC: u8 = 17
+pub const FACE_BOLD_ITALIC: u8 = 18
+pub const FACE_CODE: u8 = 19
+pub const FACE_CODE_BOLD: u8 = 20
+pub const FACE_CODE_ITALIC: u8 = 21
+pub const FACE_CODE_BOLD_ITALIC: u8 = 22
+
+pub const FACES: [(u8, str); 7] = [
+    (FACE_ITALIC, mac.ITALIC), (FACE_SEMIBOLD_ITALIC, mac.SEMIBOLD_ITALIC), (FACE_BOLD_ITALIC, mac.BOLD_ITALIC),
+    (FACE_CODE, "Menlo-Regular"), (FACE_CODE_BOLD, "Menlo-Bold"),
+    (FACE_CODE_ITALIC, "Menlo-Italic"), (FACE_CODE_BOLD_ITALIC, "Menlo-BoldItalic"),
+]
+
+/// Headings are bold and strong text is semibold, except in code: Menlo has no semibold.
+pub fn face_of(s: core.Style) -> u8 {
+    let bold = s.heading > 0
+    if s.code || s.code_block {
+        match (bold || s.strong, s.emphasis) {
+            (false, false) => FACE_CODE
+            (true, false) => FACE_CODE_BOLD
+            (false, true) => FACE_CODE_ITALIC
+            (true, true) => FACE_CODE_BOLD_ITALIC
+        }
+    } else if bold {
+        if s.emphasis { FACE_BOLD_ITALIC } else { ui.FACE_BOLD }
+    } else if s.strong {
+        if s.emphasis { FACE_SEMIBOLD_ITALIC } else { ui.FACE_SEMIBOLD }
+    } else if s.emphasis { FACE_ITALIC } else { ui.FACE_REGULAR }
+}
+
+pub fn Theme.color_of(t: Theme, s: core.Style) -> ui.Color {
+    if s.syntax { t.syntax }
+    else if s.list_marker { t.accent }
+    else if s.heading > 0 { t.heading }
+    else if s.link { t.link }
+    else if s.meta { t.meta }
+    else if s.code || s.code_block { t.code_text }
+    else if s.quote { t.quote }
+    else if s.html { t.text_muted }
+    else { t.text }
+}
+
+/// Font size multiplier per heading level, 0 for body text.
+pub fn heading_scale(level: u8) -> f32 {
+    match level {
+        1 => 1.75
+        2 => 1.45
+        3 => 1.25
+        4 => 1.1
+        _ => 1.0
+    }
+}
+
+/// `color` laid over `under` at its own alpha, as AppKit mixes them. `ui` mixes in linear light, which
+/// comes out paler, so nothing translucent is painted.
+pub fn tint(under: ui.Color, color: ui.Color) -> ui.Color { under.over_srgb(color, color.a) }
+
+priv fn rgb(hex: u32) -> ui.Color { rgba(hex << 8 | 0xFF) }
+
+priv fn rgba(hex: u32) -> ui.Color {
+    ui.Color.srgb((hex >> 24).to_u8(), (hex >> 16 & 0xFF).to_u8(), (hex >> 8 & 0xFF).to_u8(), (hex & 0xFF).to_f32() / 255.0)
+}
+
+pub fn Theme.of(dark: bool) -> Theme {
+    if dark {
+        Theme {
+            dark
+            background: rgb(0x1c1c1e)
+            sidebar_background: rgb(0x161618)
+            border: rgb(0x2c2c2e)
+            text: rgb(0xe6e6e8)
+            text_muted: rgb(0x8e8e93)
+            text_secondary: rgb(0x98989d)
+            syntax: rgb(0x5a5a60)
+            heading: rgb(0xffffff)
+            accent: rgb(0x6aa9ff)
+            link: rgb(0x6aa9ff)
+            code_text: rgb(0xf0a37a)
+            code_background: rgb(0x2a2a2d)
+            meta: rgb(0x98989e)
+            quote: rgb(0xa1a1a8)
+            cursor: rgb(0x6aa9ff)
+            selection: rgba(0x3a6bd455)
+            selection_inactive: rgba(0xffffff2e)
+            title_inactive: rgb(0x5a5a60)
+            hover: rgba(0xffffff10)
+            find_match: rgba(0xffd60a42)
+            find_current: rgb(0xffd60a)
+            find_current_text: rgb(0x1c1c1e)
+        }
+    } else {
+        Theme {
+            dark
+            background: rgb(0xfdfdfc)
+            sidebar_background: rgb(0xf4f4f2)
+            border: rgb(0xe4e4e1)
+            text: rgb(0x2b2b2e)
+            text_muted: rgb(0x86868b)
+            text_secondary: rgb(0x6e6e73)
+            syntax: rgb(0xb8b8bc)
+            heading: rgb(0x111113)
+            accent: rgb(0x0a66d8)
+            link: rgb(0x0a66d8)
+            code_text: rgb(0xb3461b)
+            code_background: rgb(0xf0efec)
+            meta: rgb(0x6a6a6f)
+            quote: rgb(0x6e6e73)
+            cursor: rgb(0x0a66d8)
+            selection: rgba(0x0a66d833)
+            selection_inactive: rgba(0x00000024)
+            title_inactive: rgb(0xb8b8bc)
+            hover: rgba(0x0000000a)
+            find_match: rgba(0xffcc0059)
+            find_current: rgb(0xffcc00)
+            find_current_text: rgb(0x1d1d1f)
+        }
+    }
+}

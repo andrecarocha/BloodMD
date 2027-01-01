@@ -1,0 +1,182 @@
+words 73 minutes 1
+span 0..1 link,syntax
+span 1..2 link
+span 2..6 link,url,syntax
+span 6..7 plain
+span 7..8 link,syntax
+span 8..9 link
+span 9..25 link,url,syntax
+span 25..26 plain
+span 26..27 link,syntax
+span 27..28 link
+span 28..42 link,url,syntax
+span 42..43 plain
+span 43..44 link,syntax
+span 44..45 link
+span 45..57 link,url,syntax
+span 57..58 plain
+span 58..59 link,syntax
+span 59..63 link,url,syntax
+span 63..64 plain
+span 64..65 link,syntax
+span 65..66 link
+span 66..69 link,url,syntax
+span 69..70 plain
+span 70..71 link,syntax
+span 71..78 link
+span 78..82 link,url,syntax
+span 82..86 plain
+span 86..87 link,syntax
+span 87..88 link
+span 88..92 link,url,syntax
+span 92..111 plain
+span 111..113 link,syntax
+span 113..116 link
+span 116..124 link,url,syntax
+span 124..125 plain
+span 125..127 link,syntax
+span 127..129 link
+span 129..130 emphasis,link,syntax
+span 130..131 emphasis,link
+span 131..132 emphasis,link,syntax
+span 132..133 link
+span 133..134 code,link,syntax
+span 134..135 code,link
+span 135..136 code,link,syntax
+span 136..144 link,url,syntax
+span 144..145 plain
+span 145..148 link,syntax
+span 148..151 link
+span 151..159 link,url,syntax
+span 159..160 plain
+span 160..161 link,syntax
+span 161..164 link
+span 164..165 link,syntax
+span 165..166 link
+span 166..170 link,url,syntax
+span 170..171 plain
+span 171..172 link,syntax
+span 172..173 link
+span 173..180 link,url,syntax
+span 180..181 plain
+span 181..182 link,syntax
+span 182..183 link
+span 183..191 link,url,syntax
+span 191..200 plain
+span 200..201 link,syntax
+span 201..211 link
+span 211..228 link,url,syntax
+span 228..249 plain
+span 249..250 link,syntax
+span 250..251 link
+span 251..261 link,url,syntax
+span 261..262 plain
+span 262..264 link,syntax
+span 264..265 link
+span 265..280 link,url,syntax
+span 280..282 plain
+span 282..283 quote,syntax
+span 283..288 quote
+span 288..289 link,quote,syntax
+span 289..298 link,quote
+span 298..299 link,quote,syntax
+span 299..304 link,quote
+span 304..324 link,url,quote,syntax
+span 324..325 quote
+block 0..281
+block 282..325
+line 0 0..69 text active 0..10
+  replace 0..1 ""
+  replace 2..6 ""
+  replace 7..8 ""
+  replace 9..25 ""
+  replace 26..27 ""
+  replace 28..42 ""
+  replace 43..44 ""
+  replace 45..57 ""
+  replace 58..63 ""
+  replace 64..65 ""
+  replace 66..69 ""
+  shown "t t t t  t"
+  to_display 0 0 1 1 1 1 1 2 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 4 4 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 6 6 7 7 7 7 7 7 7 7 7 7 7 7 7 8 8 8 8 8 8 9 9 10 10 10 10
+  to_buffer 1 2 7 9 26 28 43 45 58 64 66
+line 1 70..110 text active 0..10 selected 0..10
+  replace 0..1 ""
+  replace 8..12 ""
+  replace 16..17 ""
+  replace 18..22 ""
+  shown "a [b] c [a b d](e) [un](closed"
+  to_display 0 0 1 2 3 4 5 6 7 7 7 7 7 8 9 10 11 11 12 12 12 12 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30
+  to_buffer 1 2 3 4 5 6 7 8 13 14 15 16 18 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40
+line 2 111..159 text active 0..10 selected 0..10
+  replace 0..2 ""
+  replace 5..13 ""
+  replace 14..16 ""
+  replace 18..19 ""
+  replace 20..21 ""
+  replace 22..23 ""
+  replace 24..33 ""
+  replace 34..37 ""
+  replace 40..48 ""
+  shown "img a b c alt"
+  to_display 0 0 0 1 2 3 3 3 3 3 3 3 3 3 4 4 4 5 6 6 7 7 8 8 9 9 9 9 9 9 9 9 9 9 10 10 10 10 11 12 13 13 13 13 13 13 13 13 13
+  to_buffer 2 3 4 5 14 17 18 20 22 24 34 38 39 40
+line 3 160..199 text active 0..10 selected 0..10
+  replace 0..1 ""
+  replace 4..5 ""
+  replace 6..10 ""
+  replace 11..12 ""
+  replace 13..20 ""
+  replace 21..22 ""
+  replace 23..31 ""
+  shown "esc] t t [t] (u)"
+  to_display 0 0 1 2 3 3 4 4 4 4 4 5 5 6 6 6 6 6 6 6 6 7 7 8 8 8 8 8 8 8 8 8 9 10 11 12 13 14 15 16
+  to_buffer 1 2 3 4 6 11 13 21 23 32 33 34 35 36 37 38 39
+line 4 200..206 text active 0..10 selected 0..10
+  replace 0..1 ""
+  shown "multi"
+  to_display 0 0 1 2 3 4 5
+  to_buffer 1 2 3 4 5 6
+line 5 207..214 text active 0..10 selected 0..10
+  replace 4..7 ""
+  shown "line"
+  to_display 0 1 2 3 4 4 4 4
+  to_buffer 0 1 2 3 4
+line 6 215..221 text active 0..10 selected 0..10
+  replace 0..6 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0
+  to_buffer 6
+line 7 222..228 text active 0..10 selected 0..10
+  replace 0..6 ""
+  shown ""
+  to_display 0 0 0 0 0 0 0
+  to_buffer 6
+line 8 229..248 source active 0..10 selected 0..10
+line 9 249..280 text active 0..10 selected 0..10
+  replace 0..1 ""
+  replace 2..12 ""
+  replace 13..15 ""
+  replace 16..31 ""
+  shown "x x"
+  to_display 0 0 1 1 1 1 1 1 1 1 1 1 1 2 2 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+  to_buffer 1 2 13 16
+line 10 281..281 source active 10..11 selected 0..10
+line 11 282..297 text active 11..14 selected 10..11
+  replace 0..2 ""
+  replace 6..7 ""
+  shown "See the long"
+  to_display 0 0 0 1 2 3 4 4 5 6 7 8 9 10 11 12
+  to_buffer 2 3 4 5 6 8 9 10 11 12 13 14 15
+line 12 298..318 text active 11..14 selected 11..14
+  replace 0..2 ""
+  replace 6..20 ""
+  shown "page"
+  to_display 0 0 0 1 2 3 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
+  to_buffer 2 3 4 5 6
+line 13 319..324 text active 11..14 selected 11..14
+  replace 0..5 ""
+  shown ""
+  to_display 0 0 0 0 0 0
+  to_buffer 5
+line 14 325..325 source active 14..15 selected 11..14

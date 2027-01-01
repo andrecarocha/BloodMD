@@ -1,0 +1,56 @@
+/// What to tell the user about the documents a crash left behind.
+namespace bloodmd
+
+/// A recovered document: the name of its file, or Untitled, and why it is a copy, if it is.
+pub struct Reopened {
+    pub name: str
+    pub copy: Option<files.CopyReason>
+}
+
+pub struct Notice {
+    pub title: str
+    pub detail: str
+}
+
+/// One alert about what was reopened, how many snapshots (`skipped`) stay on disk for the next launch,
+/// and whether the folder couldn't be listed whole (`incomplete`). `.None` when there is nothing to say.
+pub fn recovery_notice(reopened: Vec<Reopened>, skipped: u64, incomplete: bool) -> Option<Notice> {
+    let (documents, them) = if skipped == 1 { ("unsaved document", "it") } else { ("unsaved documents", "them") }
+    let retry = "BloodMD keeps $them and tries again at the next launch."
+    let unlisted = if incomplete { " BloodMD couldn’t read the whole recovery folder, so more unsaved documents may be waiting there for the next launch." } else { "" }
+    if reopened.is_empty() {
+        if skipped == 0 && !incomplete { return .None }
+        if skipped == 0 { return .Some(Notice { title: "BloodMD couldn’t read the whole recovery folder.", detail: MAY_BE_WAITING }) }
+        let title = if skipped == 1 { "BloodMD couldn’t reopen an unsaved document." } else { "BloodMD couldn’t reopen $skipped $documents." }
+        return .Some(Notice { title, detail: "$retry$unlisted" })
+    }
+    let title = if reopened.len() == 1 { "BloodMD recovered unsaved changes to “${reopened[0].name}”." } else { "BloodMD recovered unsaved changes to ${reopened.len()} documents." }
+    let detail = "Save to keep them. Files on disk stay as they were until you do."
+    for reason in [files.CopyReason.FileChanged, files.CopyReason.NewerSnapshot, files.CopyReason.WasCopy] {
+        let count: u64 = 0
+        let name = ""
+        for r in reopened { if r.copy == .Some(reason) { count += 1; name = r.name.clone() } }
+        if count > 0 { detail = "$detail ${why_copied(reason, name, count == 1)}" }
+    }
+    let copies = false
+    for r in reopened { if r.copy is .Some(_) { copies = true } }
+    if copies { detail = "$detail Saving a copy asks for a new name." }
+    if skipped > 0 { detail = "$detail $skipped more $documents couldn’t be reopened now. $retry" }
+    .Some(Notice { title, detail: "$detail$unlisted" })
+}
+
+pub const MAY_BE_WAITING: str = "Unsaved documents may be waiting there for the next launch."
+
+priv fn why_copied(reason: files.CopyReason, name: str, one: bool) -> str {
+    match reason {
+        .FileChanged => if one {
+            "“$name” changed or is missing on disk since BloodMD last opened or saved it, so these changes open as “$name (recovered)”."
+        } else { "Changes to files that changed or are missing on disk since BloodMD last opened or saved them open as “(recovered)” copies." }
+        .NewerSnapshot => if one {
+            "Another window has newer changes to “$name”, so the older ones open as “$name (recovered)”."
+        } else { "When another window has newer changes to the same file, the older ones open as “(recovered)” copies." }
+        .WasCopy => if one {
+            "The changes to “$name” were already a recovered copy, or BloodMD couldn’t check the file when they were made, so they open as “$name (recovered)”."
+        } else { "Changes that were already recovered copies, or made when BloodMD couldn’t check the file, open as “(recovered)” copies." }
+    }
+}

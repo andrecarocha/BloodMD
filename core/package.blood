@@ -1,0 +1,8 @@
+/// `core`: the platform-independent editor core. Text buffer, selection, undo, editing
+/// commands and Markdown analysis. No windows, no files, no clock.
+Package {
+    name: "core"
+    caps: []
+    test_caps: [.Fs, .Env]
+    deps: [Dep { name: "html", source: .Blood }]
+}

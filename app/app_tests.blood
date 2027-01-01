@@ -1,0 +1,319 @@
+/// Drives the close, quit and save flows on real files, with nobody answering the alerts but the test.
+namespace bloodmd
+
+/// Every alert appears and waits.
+layer Desk.Silent: mac.Desk {
+    fn bring_front(_host: u64) {}
+    fn alert(_host: u64, _token: u64, _critical: bool, _title: str, _detail: str, _buttons: str) -> bool { true }
+}
+
+priv const SAVE: u64 = 0
+priv const DISCARD: u64 = 1
+priv const CANCEL: u64 = 2
+
+/// An app with one window on `path`, edited.
+priv fn edited(path: str) -> App needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume } {
+    let a = App {}
+    a.open([path.clone()])
+    a.wins[0].text("x", 0)
+    a
+}
+
+priv fn reply(mut a: App, ix: u64, button: u64) needs { mac.Desk, std.sys.Fs, files.Sys, files.Volume, ui.desktop.Host } {
+    let .Some(p) = a.wins[ix].prompt else { return }
+    a.answer(p.token, button)
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "unreadable" } }
+
+test "Don't Save closes, unless the text changed while the question was up" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        let a = edited(path)
+        a.close(0, .Close)
+        a.wins[0].text("y", 0)
+        reply(mut a, 0, DISCARD)
+        assert a.wins.len() == 1 && a.wins[0].prompt is .Some(_)
+        reply(mut a, 0, CANCEL)
+        assert a.wins.len() == 1 && a.settled.is_empty()
+        a.close(0, .Close)
+        reply(mut a, 0, DISCARD)
+        assert a.wins.is_empty() && read(path) == ""
+    }
+}
+
+test "a command chosen while a question is up goes to the window it is about" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent, Measure.Fixed } {
+        let a = windows(["one", "two"])
+        a.wins[0].text("x", 0)
+        a.close(0, .Close)
+        a.event(.Command(Command.Heading1.id()), 0)
+        assert body(a, 0) == "# xone" && body(a, 1) == "two"
+    }
+}
+
+test "a failed save keeps the window and the unsaved text" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let folder = t.join("gone")?
+        std.sys.Fs.create_dir(folder)?
+        let a = edited("$folder/a.md")
+        std.sys.Fs.remove_tree(folder)?
+        a.close(0, .Close)
+        a.add(core.Document.new(), File {})
+        reply(mut a, 0, SAVE)
+        assert a.front == 1
+        let _ = a.wins.try_remove(1)
+        assert a.wins.len() == 1 && a.wins[0].editor.doc.is_dirty() && a.settled.is_empty()
+    }
+}
+
+test "saving over another app's change asks first" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        let a = edited(path)
+        std.sys.Fs.write(path, b"theirs")?
+        a.close(0, .Close)
+        reply(mut a, 0, SAVE)
+        assert read(path) == "theirs"
+        reply(mut a, 0, 0)
+        assert read(path) == "theirs" && a.wins.len() == 1 && a.wins[0].editor.doc.is_dirty()
+        a.save(0, false, .Stay)
+        assert a.settled.is_empty()
+        reply(mut a, 0, 1)
+        assert read(path) == "x" && !a.wins[0].editor.doc.is_dirty()
+        // Its recovery snapshot is no longer needed.
+        assert a.settled == [(1, a.wins[0].editor.doc.version())]
+    }
+}
+
+test "quitting asks about each document, again after an edit, and Cancel stops it" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, ui.desktop.Host.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (one, two) = (t.join("1.md")?, t.join("2.md")?)
+        let a = edited(one)
+        a.open([two.clone()])
+        a.wins[1].text("x", 0)
+        a.quitting = true
+        a.quit_step()
+        a.quit_step()
+        assert a.wins[0].prompt is .Some(_) && a.wins[1].prompt is .None
+        reply(mut a, 0, DISCARD)
+        a.quit_step()
+        assert a.wins[1].prompt is .Some(_)
+        // The first document is edited after Don't Save, so it is asked about again.
+        a.wins[0].text("y", 0)
+        reply(mut a, 1, SAVE)
+        a.quit_step()
+        assert a.wins[0].prompt is .Some(_) && !a.quit && read(two) == "x"
+        reply(mut a, 0, CANCEL)
+        a.quit_step()
+        assert !a.quit && !a.quitting && a.wins.len() == 2
+        a.quitting = true
+        a.quit_step()
+        reply(mut a, 0, DISCARD)
+        a.quit_step()
+        assert a.quit && read(one) == ""
+    }
+}
+
+/// No alert can be shown.
+layer Desk.Broken: mac.Desk {
+    fn bring_front(_host: u64) {}
+    fn alert(_host: u64, _token: u64, _critical: bool, _title: str, _detail: str, _buttons: str) -> bool { false }
+}
+
+test "quitting stops when it can't ask" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Broken } {
+        let a = App {}
+        a.add(core.Document.new(), File {})
+        a.wins[0].text("x", 0)
+        a.quitting = true
+        a.quit_step()
+        assert !a.quit && !a.quitting && a.wins.len() == 1
+    }
+}
+
+test "quitting waits for a question that is already up" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Silent } {
+        let a = App {}
+        for _ in 0..2 { a.add(core.Document.new(), File {}) }
+        for ix in 0..2 { a.wins[ix].text("x", 0) }
+        a.close(1, .Close)
+        a.quitting = true
+        a.quit_step()
+        assert a.wins[0].prompt is .None && a.wins[1].prompt is .Some(_)
+    }
+}
+
+test "opening a file twice shows one window, and a path with no file makes one" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("new.md")?
+        let a = App {}
+        a.open([path.clone(), path.clone()])
+        assert a.wins.len() == 1 && read(path) == "" && !a.wins[0].editor.doc.is_dirty()
+    }
+}
+
+/// An app with a window on each of `texts`, with the last one in front.
+priv fn windows(texts: Vec<str>) -> App needs { Measure } {
+    let a = App {}
+    for t in texts { a.add(core.Document.from_text(t), File {}) }
+    for ix in 0..a.wins.len() {
+        a.wins[ix].host = 1
+        a.wins[ix].layout()
+    }
+    a
+}
+
+/// Does the loop's part of the waiting work, with `clip` on the clipboard.
+priv fn work(mut a: App, clip: str) needs { Measure } {
+    while a.todo.try_remove(0) is .Some((id, ask)) {
+        let .Some((id, ask)) = a.perform(id, ask, 0) else { continue }
+        if ask is .Paste { a.paste(id, clip, 0) }
+    }
+}
+
+/// The text `ui` delivers for a shortcut.
+priv fn chord(c: Command) -> str { "\u{FDD0}${c.id()}" }
+
+priv fn body(a: App, ix: u64) -> str { a.wins[ix].editor.doc.text() }
+
+test "input after a paste waits for it" {
+    provide { Measure.Fixed } {
+        let inputs: Vec<Msg> = [
+            .Text(1, "y"), .Compose(1, "z", 1), .Key(1, .Enter, ui.Mods {}), .Down(1, 400.0, 400.0, 1, false)
+            .Move(1, 400.0, 400.0), .Up(1, 400.0, 400.0), .Wheel(1, 400.0, 400.0, 1.0), .Leave(1), .Text(1, chord(.Bold))
+        ]
+        for next in inputs {
+            let a = windows([""])
+            a.handle(.Text(1, chord(.Paste)), 0)
+            a.handle(next.clone(), 0)
+            assert a.todo.len() == 2 && body(a, 0) == ""
+            a.event(.Command(Command.Bold.id()), 0)
+            assert a.todo.len() == 3 && body(a, 0) == ""
+        }
+        let a = windows([""])
+        a.handle(.Text(1, chord(.Paste)), 0)
+        a.handle(.Text(1, "y"), 0)
+        work(mut a, "one ")
+        assert body(a, 0) == "one y"
+    }
+}
+
+test "a key that waited for a paste moves through the pasted lines" {
+    provide { Measure.Fixed } {
+        let a = windows(["a long first line"])
+        a.handle(.Text(1, chord(.SelectAll)), 0)
+        a.handle(.Text(1, chord(.Paste)), 0)
+        a.handle(.Key(1, .Up, ui.Mods {}), 0)
+        a.handle(.Text(1, "x"), 0)
+        work(mut a, "one\ntwo")
+        assert body(a, 0) == "onex\ntwo"
+    }
+}
+
+test "each waiting key sees what the one before it drew" {
+    provide { Measure.Fixed } {
+        let a = windows([""])
+        a.handle(.Text(1, chord(.Paste)), 0)
+        a.handle(.Key(1, .Enter, ui.Mods {}), 0)
+        a.handle(.Key(1, .Enter, ui.Mods {}), 0)
+        a.handle(.Key(1, .Up, ui.Mods {}), 0)
+        a.handle(.Text(1, "y"), 0)
+        work(mut a, "one")
+        assert body(a, 0) == "one\ny\n"
+    }
+}
+
+test "a shortcut acts on the window it was pressed in, and a menu on the front one" {
+    provide { Measure.Fixed } {
+        let a = windows(["one", "two", "three"])
+        a.handle(.Text(2, chord(.SelectAll)), 0)
+        assert [w.editor.doc.selected_text() for w in a.wins] == ["", "two", ""]
+        a.event(.Command(Command.Heading1.id()), 0)
+        assert [w.editor.doc.text() for w in a.wins] == ["one", "two", "# three"]
+        // The window it was pressed in has closed since.
+        a.handle(.Text(99, chord(.Heading1)), 0)
+        assert body(a, 2) == "three"
+    }
+}
+
+test "a command lays out the window it acted on before the next key" {
+    provide { Measure.Fixed } {
+        let ids: Vec<u64> = [0, 99]
+        for id in ids {
+            let a = windows(["one", "two"])
+            a.handle(.Run(id, .Heading1), 0)
+            assert body(a, 1) == "# two" && a.wins[1].editor.frame.lines[0].range.end == 5
+        }
+    }
+}
+
+/// Notes each window brought forward.
+layer Desk.Noted(seen: std.sync.Channel<u64>): mac.Desk {
+    fn bring_front(host: u64) { let _ = seen.send(host) }
+    fn alert(_host: u64, _token: u64, _critical: bool, _title: str, _detail: str, _buttons: str) -> bool { true }
+}
+
+test "a file never takes the place of a launch window that was typed in" {
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Silent } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        std.sys.Fs.write(path, b"text")?
+        let a = App {}
+        a.add(core.Document.new(), File {})
+        a.launch = 1
+        a.wins[0].text("typed", 0)
+        a.open([path])
+        assert a.wins.len() == 2 && body(a, 0) == "typed" && body(a, 1) == "text"
+    }
+}
+
+test "messages from the window and the shim reach the app" {
+    provide { Measure.Fixed } {
+        let a = windows(["one", "two"])
+        a.handle(.Change(1, ui.WindowInfo { w: 900.0, h: 700.0, focused: true }), 0)
+        assert a.front == 1 && a.wins[0].key && a.wins[0].w == 900.0
+        a.handle(.Change(1, ui.WindowInfo { w: 900.0, h: 700.0 }), 0)
+        assert a.front == 1 && !a.wins[0].key
+        a.handle(.CloseAsked(2), 0)
+        a.event(.Answer { token: 5, button: 1 }, 0)
+        a.event(.Open("/a.md"), 0)
+        a.event(.Reopen, 0)
+        assert a.todo == [(2, Ask.Close), (0, .Answer(5, 1)), (0, .Open("/a.md")), (0, .Reopen)]
+        a.handle(.QuitAsked, 0)
+        assert a.quitting
+    }
+}
+
+test "a file that takes the untouched launch window's place brings it forward" {
+    let seen = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move seen)
+    provide { std.sys.Host, files.Sys, files.Volume.Live, Desk.Noted(seen) } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = t.join("a.md")?
+        std.sys.Fs.write(path, b"text")?
+        let a = App {}
+        for _ in 0..2 { a.add(core.Document.new(), File {}) }
+        a.wins[0].host = 7
+        a.launch = 1
+        a.open([path.clone()])
+        assert a.wins.len() == 2 && body(a, 0) == "text" && seen.try_recv().ok() == .Some(7) && a.front == 1
+        // One that is already open comes forward too.
+        a.add(core.Document.new(), File {})
+        assert a.front == 3
+        a.open([path])
+        assert a.wins.len() == 3 && seen.try_recv().ok() == .Some(7) && a.front == 1
+    }
+}

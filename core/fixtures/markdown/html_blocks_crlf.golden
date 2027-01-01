@@ -1,0 +1,156 @@
+words 42 minutes 1
+span 0..5 html
+span 5..6 plain
+span 6..20 html
+span 20..21 plain
+span 21..28 html
+span 28..29 plain
+span 29..30 html
+span 30..32 plain
+span 32..44 html
+span 44..45 plain
+span 45..46 html
+span 46..47 plain
+span 47..57 html
+span 57..58 plain
+span 58..59 html
+span 59..68 plain
+span 68..73 html
+span 73..74 plain
+span 74..75 html
+span 75..76 plain
+span 76..79 html
+span 79..80 plain
+span 80..81 html
+span 81..83 plain
+span 83..98 html
+span 98..99 plain
+span 99..100 html
+span 100..102 plain
+span 102..111 html
+span 111..112 plain
+span 112..113 html
+span 113..114 plain
+span 114..118 html
+span 118..119 plain
+span 119..120 html
+span 120..122 plain
+span 122..127 html
+span 127..128 plain
+span 128..129 html
+span 129..130 plain
+span 130..142 html
+span 142..143 plain
+span 143..144 html
+span 144..146 plain
+span 146..154 html
+span 154..155 plain
+span 155..157 html
+span 157..158 plain
+span 158..159 html
+span 159..160 plain
+span 160..177 html
+span 177..178 plain
+span 178..188 html
+span 188..189 plain
+span 189..190 html
+span 190..192 plain
+span 192..210 html
+span 210..211 plain
+span 211..216 html
+span 216..217 plain
+span 217..218 html
+span 218..220 plain
+span 220..223 html
+span 223..241 plain
+span 241..246 html
+span 246..247 plain
+span 247..258 html
+span 258..259 plain
+span 259..260 html
+span 260..268 plain
+span 268..283 html
+span 283..284 plain
+span 284..285 html
+span 285..293 plain
+span 293..296 html
+span 296..310 plain
+span 310..311 quote,syntax
+span 311..312 quote
+span 312..317 quote,html
+span 317..318 quote
+span 318..319 quote,html
+span 319..326 plain
+span 326..331 html
+span 331..332 plain
+span 332..333 html
+block 0..30
+block 32..59
+block 59..66
+block 68..81
+block 83..100
+block 102..120
+block 122..144
+block 146..190
+block 192..218
+block 220..237
+block 241..260
+block 262..268
+block 268..285
+block 287..308
+block 310..319
+block 319..324
+block 326..333
+line 0 0..5 source active 0..3
+line 1 7..20 source active 0..3 selected 0..3
+line 2 22..28 source active 0..3 selected 0..3
+line 3 30..30 source active 3..4 selected 0..3
+line 4 32..44 source active 4..7 selected 3..4
+line 5 46..46 source active 4..7 selected 4..7
+line 6 48..57 source active 4..7 selected 4..7
+line 7 59..64 source active 7..8 selected 4..7
+line 8 66..66 source active 8..9 selected 7..8
+line 9 68..73 source active 9..12 selected 8..9
+line 10 75..75 source active 9..12 selected 9..12
+line 11 77..79 source active 9..12 selected 9..12
+line 12 81..81 source active 12..13 selected 9..12
+line 13 83..98 source active 13..14 selected 12..13
+line 14 100..100 source active 14..15 selected 13..14
+line 15 102..111 source active 15..18 selected 14..15
+line 16 113..113 source active 15..18 selected 15..18
+line 17 115..118 source active 15..18 selected 15..18
+line 18 120..120 source active 18..19 selected 15..18
+line 19 122..127 source active 19..22 selected 18..19
+line 20 129..129 source active 19..22 selected 19..22
+line 21 131..142 source active 19..22 selected 19..22
+line 22 144..144 source active 22..23 selected 19..22
+line 23 146..154 source active 23..28 selected 22..23
+line 24 156..157 source active 23..28 selected 23..28
+line 25 159..159 source active 23..28 selected 23..28
+line 26 161..177 source active 23..28 selected 23..28
+line 27 179..188 source active 23..28 selected 23..28
+line 28 190..190 source active 28..29 selected 23..28
+line 29 192..210 source active 29..31 selected 28..29
+line 30 212..216 source active 29..31 selected 29..31
+line 31 218..218 source active 31..32 selected 29..31
+line 32 220..235 source active 32..33 selected 31..32
+line 33 237..237 source active 33..34 selected 32..33
+line 34 239..246 source active 34..36 selected 33..34
+line 35 248..258 source active 34..36 selected 34..36
+line 36 260..260 source active 36..37 selected 34..36
+line 37 262..266 source active 37..38 selected 36..37
+line 38 268..283 source active 38..39 selected 37..38
+line 39 285..285 source active 39..40 selected 38..39
+line 40 287..291 source active 40..43 selected 39..40
+line 41 293..296 source active 40..43 selected 40..43
+line 42 298..306 source active 40..43 selected 40..43
+line 43 308..308 source active 43..44 selected 40..43
+line 44 310..317 text active 44..45 selected 43..44
+  replace 0..2 ""
+  shown "<div>"
+  to_display 0 0 0 1 2 3 4 5
+  to_buffer 2 3 4 5 6 7
+line 45 319..322 source active 45..46 selected 44..45
+line 46 324..324 source active 46..47 selected 45..46
+line 47 326..331 source active 47..48 selected 46..47
+line 48 333..333 source active 48..49 selected 47..48

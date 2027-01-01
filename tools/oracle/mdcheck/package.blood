@@ -1,0 +1,6 @@
+/// `mdcheck`: the Blood side of the Markdown oracle.
+Package {
+    name: "mdcheck"
+    entry: "mdcheck.main"
+    deps: [Dep { name: "core" }]
+}

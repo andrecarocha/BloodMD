@@ -1,0 +1,306 @@
+namespace bloodmd
+
+/// Every grapheme is `size` wide, so a test can count columns.
+layer Measure.Fixed: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        out.clear()
+        for s in stops {
+            let n: u64 = 0
+            let p: u64 = 0
+            while p < s { p = std.text.next_grapheme_bytes(text.view_of(), p); n += 1 }
+            out.push(n.to_f32() * face.size)
+        }
+    }
+}
+
+priv const TEN: Face = Face { slot: 0, size: 10.0 }
+
+priv fn rows(text: str, wrap: f32) -> Vec<str> needs { Measure } {
+    let l = lay_line(text, [FaceRun { len: text.len(), face: TEN }], wrap, 20.0)
+    [text[r.start..r.end].clone() for r in l.rows]
+}
+
+test "wraps between words and lets the space hang" {
+    provide { Measure.Fixed } {
+        assert rows("one two three", 70.0) == ["one two ", "three"]
+        assert rows("one two", 70.0) == ["one two"]
+    }
+}
+
+test "a word wider than the column breaks between graphemes" {
+    provide { Measure.Fixed } {
+        assert rows("abcdefgh", 30.0) == ["abc", "def", "gh"]
+        assert rows("a👍🏽👍🏽b", 20.0) == ["a👍🏽", "👍🏽b"]
+    }
+}
+
+test "Japanese wraps without spaces" {
+    provide { Measure.Fixed } {
+        assert rows("ab 日本語", 40.0) == ["ab 日", "本語"]
+    }
+}
+
+test "an empty line still has one row to hold the caret" {
+    provide { Measure.Fixed } {
+        let l = lay_line("", [], 100.0, 20.0)
+        assert l.rows.len() == 1 && l.height() == 20.0
+        assert l.caret(0) == (0.0, 0.0) && l.hit(50.0, 5.0) == 0
+    }
+}
+
+test "runs keep their own size and split at a wrap" {
+    provide { Measure.Fixed } {
+        let l = lay_line("ab cd", [FaceRun { len: 1, face: TEN }, FaceRun { len: 4, face: Face { slot: 3, size: 20.0 } }], 60.0, 20.0)
+        assert l.rows == [Row { start: 0, end: 3 }, Row { start: 3, end: 5 }]
+        assert [(p.start, p.end, p.run, p.x) for p in l.pieces] == [(0, 1, 0, 0.0), (1, 3, 1, 10.0), (3, 5, 1, 0.0)]
+    }
+}
+
+test "a selection across a wrap covers both rows" {
+    provide { Measure.Fixed } {
+        let l = lay_line("one two three", [FaceRun { len: 13, face: TEN }], 70.0, 20.0)
+        assert l.band(4, 10, 70.0, 0.0) == [(0, 40.0, 30.0), (1, 0.0, 20.0)]
+        assert l.band(4, 8, 70.0, 6.0) == [(0, 40.0, 46.0)]
+    }
+}
+
+test "clicking on a caret position lands on it" (seed: u64, mut random: std.Tape) {
+    let words: Vec<str> = ["a", "word", " ", " ", "👍🏽", "日本", "é", "longerword"]
+    let text = ""
+    for _ in 0..random.pick(12) { text.push(words[random.pick(words.len())]) }
+    let wrap = 30.0 + random.pick(12).to_f32() * 10.0
+    provide { Measure.Fixed } {
+        let l = lay_line(text, [FaceRun { len: text.len(), face: TEN }], wrap, 20.0)
+        let at: u64 = 0
+        loop {
+            let (x, y) = l.caret(at)
+            assert l.hit(x, y + 1.0) == at
+            if at >= text.len() { break }
+            at = std.text.next_grapheme(text, at)
+        }
+        assert l.rows[0].start == 0 && l.rows[l.rows.len() - 1].end == text.len()
+        for i in 1..l.rows.len() { assert l.rows[i - 1].end == l.rows[i].start }
+    }
+}
+
+/// `Measure.Fixed` for text that runs one way, right to left if its first letter does.
+layer Measure.Both: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Fixed } { Measure.offsets(text, face, stops, mut out) }
+        if direction(std.text.from_utf8(text) catch { std.Malformed { .. } => "" }) == .Some(true) {
+            let all: Vec<f32> = []
+            provide { Measure.Fixed } { Measure.offsets(text, face, [text.len()], mut all) }
+            out = [all[0] - x for x in out]
+        }
+    }
+}
+
+/// `Measure.Both` with a tab stop every 100.
+layer Measure.Tabs: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Both } { Measure.offsets(text, face, stops, mut out) }
+        let shift: f32 = 0.0
+        for i in 1..stops.len() {
+            let before = out[i - 1]
+            if text[stops[i] - 1] == '\t' { shift = (((before / 100.0).floor() + 1.0) * 100.0) - out[i] }
+            out[i] += shift
+        }
+    }
+}
+
+/// A line laid out from its runs, in alternating looks of one face.
+priv fn mixed(parts: Vec<str>, wrap: f32) -> (str, LineLayout) needs { Measure } {
+    let text = std.text.join(parts, "")
+    (text.clone(), lay_line(text, [FaceRun { len: p.len(), face: TEN } for p in parts], wrap, 20.0))
+}
+
+/// What stands on each row from left to right, one grapheme at a time. The graphemes of a piece that
+/// runs right to left are drawn in reverse.
+priv fn seen(l: LineLayout, text: str) -> Vec<str> {
+    let out: Vec<str> = ["" for _ in l.rows]
+    for p in l.pieces {
+        let part = ""
+        let at = p.start
+        while at < p.end {
+            let next = std.text.next_grapheme(text, at)
+            part = if p.reversed { "${text[at..next]}$part" } else { "$part${text[at..next]}" }
+            at = next
+        }
+        out[p.row].push(part)
+    }
+    out
+}
+
+test "right-to-left text wraps and starts on the right" {
+    provide { Measure.Both } {
+        let (text, l) = mixed(["שלום עולם"], 60.0)
+        assert seen(l, text) == [" םולש", "םלוע"]
+        assert [(p.row, p.x, p.w) for p in l.pieces] == [(0, -10.0, 50.0), (1, 0.0, 40.0)]
+        // The space at the wrap hangs off the left.
+        assert l.pieces[0].glyphs == Glyphs { start: 0, end: 8, x: 0.0, mark: false, cut: false }
+        assert l.caret(0) == (40.0, 0.0) && l.caret(2) == (30.0, 0.0)
+        assert l.caret(9) == (40.0, 20.0) && l.caret(text.len()) == (0.0, 20.0)
+        assert l.hit(39.0, 5.0) == 0 && l.hit(1.0, 25.0) == text.len() && l.hit(31.0, 25.0) == 11
+        // The end of a wrapped row is the start of the next, so a click there stays before the space.
+        assert l.hit(-9.0, 5.0) == 8 && l.hit(-500.0, 5.0) == 8
+        assert l.is_past_end(-1.0, 25.0) && !l.is_past_end(60.0, 25.0)
+        let (_, two) = mixed(["שלום  עולם"], 60.0)
+        assert two.hit(-19.0, 5.0) == 9
+        // From the second letter to the second letter of the next row.
+        assert l.band(2, 11, 60.0, 0.0) == [(0, 0.0, 30.0), (1, 30.0, 10.0)]
+        assert l.band(2, 9, 60.0, 0.0) == [(0, 0.0, 30.0)]
+        assert l.band(9, text.len(), 60.0, 6.0) == [(1, -6.0, 46.0)]
+        assert width_of(text, TEN) == 90.0
+    }
+}
+
+test "a left-to-right line wraps inside its right-to-left text" {
+    provide { Measure.Both } {
+        let (text, l) = mixed(["ab שלום עולם"], 90.0)
+        assert seen(l, text) == ["ab םולש ", "םלוע"]
+        assert l.band(0, text.len(), 90.0, 0.0) == [(0, 0.0, 90.0), (1, 0.0, 40.0)]
+        assert l.band(0, l.rows[1].start, 90.0, 0.0) == [(0, 0.0, 80.0)]
+    }
+}
+
+test "letters, numbers and punctuation of both directions stand in reading order" {
+    provide { Measure.Both } {
+        // The runs of a line, and what is seen from left to right.
+        let cases: Vec<(Vec<str>, str)> = [
+            (["Hello (שלום), all"], "Hello (םולש), all"),
+            (["Hello שלום 5 apples"], "Hello 5 םולש apples"),
+            (["פתח Google, ואז API."], ".API זאו ,Google חתפ"),
+            (["אב ", "one ", "two", " גד"], "דג one two בא"),
+            (["one ", "אב", " ", "גד", " two"], "one דג בא two"),
+            (["שלום hello (world)"], "hello (world) םולש"),
+            (["Hello שלום (אב)"], "Hello )בא( םולש"),
+            (["אב (one) גד"], "דג )one( בא"),
+            (["אב [x] $5 - 6"], "$5 - 6 ]x[ בא"),
+            (["אב [x] גד 5 - 7"], "7 - 5 דג ]x[ בא"),
+            (["אב [x] 10:30 - 5%"], "10:30 - 5% ]x[ בא"),
+            (["a ٣٤ ٥٦ b"], "a ٥٦ ٣٤ b"),
+            // As CoreText orders them.
+            (["ab (אב) [גד]"], "ab (בא) [דג]"),
+            (["مر 10:30 دو"], "ود 10:30 رم"),
+            (["مر (10-20) دو"], "ود )20-10( رم"),
+            (["مر (5%) دو"], "ود )%5( رم"),
+            (["مر [دو] 10-12"], "12-10 ]ود[ رم"),
+            (["one (אב) 5 גד"], "one (בא) דג 5"),
+            (["אב 3.5% גד"], "דג 3.5% בא"),
+            (["a ٣ (5)"], "a ٣ (5)"),
+            (["one אב \tגד\tהו"], "one בא \tדג\tוה"),
+            (["אב one\ttwo"], "two\tone בא"),
+            (["אב 2024 גד"], "דג 2024 בא"),
+            (["# ", "אב"], "בא #"),
+            (["- ", "[ ] ", "אב"], "בא ] [ -"),
+            (["שלום "], " םולש"),
+            (["ab שלום "], "ab םולש "),
+        ]
+        for (parts, want) in cases {
+            let (text, l) = mixed(parts, 1000.0)
+            assert seen(l, text) == [want.clone()]
+            let x: f32 = 0.0
+            for p in l.pieces { assert p.x == x; x += p.w }
+            assert l.width() == x && x == std.text.grapheme_count(text).to_f32() * 10.0
+        }
+    }
+}
+
+test "punctuation standing alone in right-to-left text is told its direction" {
+    provide { Measure.Both } {
+        let l = lay_line("אב (", [FaceRun { len: 5, face: TEN }, FaceRun { len: 1, face: Face { slot: 1, size: 10.0 } }], 1000.0, 20.0)
+        assert [(p.start, p.x, p.glyphs.mark) for p in l.pieces] == [(5, 0.0, true), (0, 10.0, false)]
+    }
+}
+
+test "looks that differ inside a word don't break its joined letters" {
+    provide { Measure.Both } {
+        let (_, l) = mixed(["ab ", "ال", "سلام"], 1000.0)
+        let whole = Glyphs { start: 3, end: 15, x: 30.0, mark: false, cut: true }
+        assert [(p.start, p.end, p.x, p.glyphs == whole) for p in l.pieces] == [(0, 3, 0.0, false), (7, 15, 30.0, true), (3, 7, 70.0, true)]
+    }
+}
+
+test "left-to-right text beside right-to-left text is measured run by run, as it is drawn" {
+    provide { Measure.Tabs } {
+        let (_, l) = mixed(["ab", "\tcd ", "שלום"], 1000.0)
+        assert [(p.start, p.x, p.w) for p in l.pieces] == [(0, 0.0, 20.0), (2, 20.0, 130.0), (6, 150.0, 40.0)]
+    }
+}
+
+/// `Measure.Both` that gives no width to text over 600 letters, or to words cut in two.
+layer Measure.Short: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Both } { Measure.offsets(text, face, stops, mut out) }
+        if text.len() > 1200 || text[text.len() - 1] != ' ' { out = [0.0 for _ in stops] }
+    }
+}
+
+test "long right-to-left text is measured in short stretches and keeps every letter" {
+    provide { Measure.Short } {
+        let (_, l) = mixed(["שלום עולם ".repeat(200)], std.f32.MAX)
+        assert l.pieces.len() == 1 && l.width() == 20000.0
+        for k in [0u64, 57, 190] { assert l.caret(k * 18).0 == 20000.0 - k.to_f32() * 100.0 }
+    }
+}
+
+/// `Measure.Both` where a stretch is a letter wider than its text, as joined letters change when cut.
+layer Measure.Joined: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Both } { Measure.offsets(text, face, stops, mut out) }
+        out[0] += face.size
+    }
+}
+
+test "a right-to-left word is measured whole across its looks" {
+    provide { Measure.Joined } {
+        let (_, l) = mixed(["ال", "سلام"], 1000.0)
+        assert l.width() == 70.0
+    }
+}
+
+test "highlights cover the text wherever it stands" {
+    provide { Measure.Both } {
+        let (_, l) = mixed(["Hello שלום world"], 1000.0)
+        assert l.band(6, 14, 1000.0, 0.0) == [(0, 60.0, 40.0)]
+        assert l.band(0, 20, 1000.0, 6.0) == [(0, 0.0, 166.0)]
+        // The first letters of the Hebrew word are on its right.
+        assert l.band(4, 8, 1000.0, 0.0) == [(0, 40.0, 20.0), (0, 90.0, 10.0)]
+        let (_, l) = mixed(["שלום hello עולם"], 1000.0)
+        assert l.band(9, 14, 1000.0, 0.0) == [(0, 50.0, 50.0)]
+    }
+}
+
+test "clicks around text of both directions land where they look" {
+    provide { Measure.Both } {
+        let (text, l) = mixed(["Hello שלום"], 1000.0)
+        assert l.hit(500.0, 5.0) == text.len() && l.is_past_end(500.0, 5.0)
+        assert l.caret(text.len()) == (100.0, 0.0)
+        assert l.hit(98.0, 5.0) == 6 && l.hit(62.0, 5.0) == text.len()
+        let (text, l) = mixed(["אב hello"], 1000.0)
+        assert l.hit(-20.0, 5.0) == text.len() && l.hit(500.0, 5.0) == 0
+        // Between the drawn 2 and 0.
+        let (_, l) = mixed(["אב 2024 גד"], 1000.0)
+        assert l.hit(41.0, 5.0) == 6
+    }
+}
+
+test "clicking on a letter of either direction lands beside it" (seed: u64, mut random: std.Tape) {
+    let words: Vec<str> = ["a", "word", " ", " ", "שלום", "אב", "é", "مرحبا", "12", "(", ",", "٣٤"]
+    let text = ""
+    for _ in 0..random.pick(12) { text.push(words[random.pick(words.len())]) }
+    let wrap = 30.0 + random.pick(12).to_f32() * 10.0
+    provide { Measure.Both } {
+        let l = lay_line(text, [FaceRun { len: text.len(), face: TEN }], wrap, 20.0)
+        let at: u64 = 0
+        while at < text.len() {
+            // Two offsets can share a place where the direction changes.
+            let (x, y) = l.caret(at)
+            assert l.caret(l.hit(x, y + 1.0)) == (x, y)
+            at = std.text.next_grapheme(text, at)
+        }
+        let covered: u64 = 0
+        for p in l.pieces { covered += p.end - p.start; assert p.w > 0.0 && (p.x >= 0.0 || p.row + 1 < l.rows.len()) && p.x + p.w <= l.width() }
+        assert covered == text.len()
+    }
+}

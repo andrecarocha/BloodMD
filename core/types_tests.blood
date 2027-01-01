@@ -1,0 +1,12 @@
+namespace core
+
+test "a backwards selection still has a forward range" {
+    let s = Selection { anchor: 9, head: 4 }
+    assert s.reversed()
+    assert s.range() == Range.new(4, 9)
+}
+
+test "bold inside a heading keeps both styles" {
+    let s = Style { heading: 2 }.merge(Style { strong: true })
+    assert s.heading == 2 && s.strong && !s.emphasis
+}

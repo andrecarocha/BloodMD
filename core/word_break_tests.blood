@@ -1,0 +1,53 @@
+namespace core
+
+/// `text`'s word segments joined with "|".
+priv fn word_segments(text: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let end = next_word_end(text, i).at
+        if i > 0 { out.push("|") }
+        let part: view str = text[i..end]
+        out.push(part)
+        i = end
+    }
+    out
+}
+
+test "latin words, digits and apostrophes" {
+    assert word_segments("The quick (\"brown\") fox can't jump 32.3 feet, right?")
+        == "The| |quick| |(|\"|brown|\"|)| |fox| |can't| |jump| |32.3| |feet|,| |right|?"
+    assert word_segments("don’t café naïve") == "don’t| |café| |naïve"
+    assert word_segments("1,000.50 3.14. a.b a. .b") == "1,000.50| |3.14|.| |a.b| |a|.| |.|b"
+    assert word_segments("'quoted' dogs'") == "'|quoted|'| |dogs|'"
+    assert word_segments("snake_case v2 2nd x-ray") == "snake_case| |v2| |2nd| |x|-|ray"
+}
+
+test "runs of spaces are one segment and line breaks stand alone" {
+    assert word_segments("a   b\u{3000}\u{3000}c") == "a|   |b|\u{3000}\u{3000}|c"
+    assert word_segments("a\r\n\nb\u{2028}") == "a|\r\n|\n|b|\u{2028}"
+}
+
+test "ideographs and hiragana split per character, katakana and hangul stay whole" {
+    assert word_segments("漢字かな") == "漢|字|か|な"
+    assert word_segments("カタカナー語") == "カタカナー|語"
+    assert word_segments("한국어 단어") == "한국어| |단어"
+}
+
+test "marks, joiners, flags and emoji sequences stay whole" {
+    assert word_segments("cafe\u{301}s") == "cafe\u{301}s"
+    assert word_segments("👍🏽👍") == "👍🏽|👍"
+    assert word_segments("👨\u{200d}👩\u{200d}👧x") == "👨\u{200d}👩\u{200d}👧|x"
+    assert word_segments("🇺🇸🇸🇪🇸a") == "🇺🇸|🇸🇪|🇸|a"
+    assert word_segments("a\u{ad}b") == "a\u{ad}b"
+}
+
+test "hebrew keeps its quotes" {
+    assert word_segments("א\"ב א' a\"b") == "א\"ב| |א'| |a|\"|b"
+}
+
+test "an unassigned character is not a word" {
+    // U+058C, which Unicode has not assigned.
+    let b = Buffer.from_text("a \u{58C} b")
+    assert b.next_word(1) == b.len()
+}

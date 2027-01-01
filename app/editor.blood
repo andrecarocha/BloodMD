@@ -1,0 +1,774 @@
+/// The editor: a document, how it is shown, and the lines laid out for the visible part of it.
+/// Pure apart from `Measure`, so its behaviour is tested without a window. `view.blood` paints it.
+///
+/// Only visible lines are shaped. Off-screen heights come from a per-line cache, so scrolling a
+/// 100k-line file costs the same as scrolling a short one.
+namespace bloodmd
+
+pub const PAD_X: f32 = 48.0
+pub const PAD_TOP: f32 = 40.0
+pub const BLINK_NS: u64 = 530_000_000
+pub const CELL_PAD_X: f32 = 10.0
+pub const CELL_PAD_Y: f32 = 5.0
+priv const CELL_LINE_HEIGHT: f32 = 1.45
+priv const DEFAULT_LINE: f32 = BODY_SIZE * LINE_HEIGHT
+
+/// Source shows every byte as typed. Formatted is a live preview: markup is hidden everywhere
+/// except the block being edited.
+@derive(Copy, Eq, Show)
+pub enum Mode { Source, Formatted }
+
+/// Which match a find command selects.
+@derive(Copy, Eq, Show)
+pub enum FindStep {
+    /// The first match at or after the start of the selection, so a query grows in place as it is
+    /// typed.
+    FromSelection
+    Next
+    Previous
+}
+
+/// How one run of display text is drawn.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    pub style: core.Style
+    /// Being composed by an input method.
+    pub marked: bool = false
+    /// Inside the selected find match, whose highlight is solid.
+    pub found: bool = false
+}
+
+/// Text laid out with its looks, one per run.
+pub struct Shaped {
+    pub text: str
+    pub looks: Vec<Look>
+    runs: Vec<FaceRun>
+    wrap: f32
+    pub layout: LineLayout
+}
+
+pub struct GridCell {
+    pub shaped: Shaped
+    pub align: core.Align
+    /// Buffer range of the cell's source text, trimmed of padding.
+    source: core.Range
+    /// The cell has no markup, so display offsets equal source offsets.
+    plain: bool
+}
+
+pub struct GridRow {
+    /// Left edge and width of each column, relative to the table.
+    pub columns: Vec<(f32, f32)>
+    pub width: f32
+    pub cells: Vec<GridCell>
+    pub header: bool
+    pub last: bool
+}
+
+pub enum Body {
+    /// The source line, or display text with some markup hidden when `map` is present.
+    Text { shaped: Shaped, map: Option<core.DisplayLine>, task: Option<core.Range> }
+    Rule
+    Collapsed
+    Grid(GridRow)
+}
+
+/// One logical line in the viewport.
+pub struct Line {
+    pub range: core.Range
+    /// Top edge relative to the editor.
+    pub y: f32
+    pub height: f32
+    pub code_block: bool
+    pub quote: bool
+    pub body: Body
+}
+
+pub struct Frame {
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    /// Left edge and width of the text column.
+    pub x: f32 = 0.0
+    pub wrap: f32 = 0.0
+    first: u64 = 0
+    reaches_end: bool = true
+    pub lines: Vec<Line> = []
+}
+
+priv struct Search {
+    query: str
+    version: u64 = 0
+    /// The query `matches` answers. It differs from `query` until the next search.
+    searched: Option<str> = .None
+    matches: core.Matches
+}
+
+/// A table's natural column widths, by content, so edits elsewhere don't measure it again.
+priv struct TableWidths { key: u64, natural: Vec<f32> }
+
+@derive(Copy)
+priv struct Press { x: f32, y: f32, offset: u64, version: u64 }
+
+/// How far a follow-up click may drift and still count as the same press.
+priv const PRESS_SLOP: f32 = 4.0
+
+pub struct Editor {
+    pub doc: core.Document
+    pub mode: Mode = .Source
+    pub frame: Frame = Frame {}
+    spans: Vec<core.Span> = []
+    pub structure: core.Structure = core.Structure {}
+    parsed: Option<u64> = .None
+    /// Lines showing raw source in Formatted. Frozen while the mouse selects: revealing source
+    /// mid-drag would move the text under the pointer.
+    active: core.Range = core.Range { start: 0, end: 0 }
+    tables: Vec<TableWidths> = []
+    /// The previous frame's text while the next is laid out. Most of it is used again, since measuring
+    /// is the slow part.
+    drawn: Vec<Shaped> = []
+    /// Absent while the find bar is closed, which costs nothing per edit.
+    search: Option<Search> = .None
+    scroll: f64 = 0.0
+    heights: Vec<f32> = []
+    measured_wrap: f32 = 0.0
+    autoscroll: bool = false
+    scroll_to: Option<u64> = .None
+    marked: Option<core.Range> = .None
+    /// The x that consecutive up and down presses aim for.
+    goal_x: Option<f32> = .None
+    selecting: bool = false
+    /// Where the last single click landed. A double click reuses it, since in Formatted the first
+    /// click can reveal markup and move the text under the pointer.
+    press: Option<Press> = .None
+    pub caret_on: bool = true
+    /// When the caret next flips, or 0 while it doesn't blink.
+    pub blink_at: u64 = 0
+    /// The editor has focus in the key window.
+    pub has_keyboard: bool = false
+}
+
+pub fn Editor.new(move doc: core.Document) -> Editor {
+    let e = Editor { doc }
+    e.parse()
+    e
+}
+
+priv fn Editor.parse(mut e: Editor) {
+    if e.parsed == .Some(e.doc.version()) { return }
+    let (spans, structure) = core.analyze(e.doc.text())
+    e.spans = spans
+    e.structure = structure
+    e.parsed = .Some(e.doc.version())
+}
+
+/// Switches presentation, keeping the caret and the top visible line.
+pub fn Editor.set_mode(mut e: Editor, mode: Mode) {
+    if e.mode == mode { return }
+    e.mode = mode
+    e.scroll_to = .Some(e.frame.first)
+}
+
+/// Moves the caret to `offset` and scrolls its line to the top.
+pub fn Editor.jump_to(mut e: Editor, offset: u64, now: u64) {
+    e.doc.move_to(offset, false)
+    e.goal_x = .None
+    e.scroll_to = .Some(e.doc.buffer().line_for_offset(offset))
+    e.show_caret(now)
+}
+
+/// Runs `f` on the document, then brings the caches along.
+pub fn Editor.apply(mut e: Editor, now: u64, f: (mut core.Document) -> ()) {
+    let before = e.doc.buffer().line_count()
+    let version = e.doc.version()
+    let line = e.doc.buffer().line_for_offset(e.doc.selection().range().start)
+    f(mut e.doc)
+    let after = e.doc.buffer().line_count()
+    // Keep heights with their lines, so text above the viewport doesn't jump.
+    if after != before {
+        let at = std.num.min(line + 1, e.heights.len())
+        let heights = e.heights[0..at].to_vec()
+        if after > before { for _ in before..after { heights.push(DEFAULT_LINE) } }
+        let rest = if before > after { std.num.min(at + before - after, e.heights.len()) } else { at }
+        for h in e.heights[rest..e.heights.len()] { heights.push(h) }
+        e.heights = heights
+    }
+    if e.doc.version() != version { e.marked = .None }
+    e.goal_x = .None
+    e.autoscroll = true
+    e.parse()
+    e.search_again()
+    e.show_caret(now)
+}
+
+/// Restarts the blink with the caret showing.
+pub fn Editor.show_caret(mut e: Editor, now: u64) {
+    e.caret_on = true
+    e.blink_at = if e.has_keyboard && e.doc.selection().is_empty() { now + BLINK_NS } else { 0 }
+}
+
+pub fn Editor.blink(mut e: Editor, now: u64) {
+    if e.blink_at == 0 || now < e.blink_at { return }
+    e.caret_on = !e.caret_on
+    e.blink_at = now + BLINK_NS
+}
+
+pub fn Editor.set_keyboard(mut e: Editor, has: bool, now: u64) {
+    if e.has_keyboard == has { return }
+    e.has_keyboard = has
+    e.show_caret(now)
+}
+
+// Find
+
+/// Searches for `query`, ignoring case, then takes `step`.
+pub fn Editor.find(mut e: Editor, query: str, step: Option<FindStep>, now: u64) {
+    let s = e.search.take().unwrap_or(Search { query: "", matches: core.Matches.find(core.Buffer.new(), "") })
+    s.query = query.clone()
+    e.search = .Some(s)
+    e.search_again()
+    if step is .Some(st) { e.find_step(st, now) }
+}
+
+priv fn Editor.search_again(mut e: Editor) {
+    let version = e.doc.version()
+    if e.search.take() is .Some(s) {
+        if s.version != version || s.searched != .Some(s.query.clone()) {
+            s.matches = core.Matches.find(e.doc.buffer(), s.query)
+            s.version = version
+            s.searched = .Some(s.query.clone())
+        }
+        e.search = .Some(s)
+    }
+}
+
+pub fn Editor.end_find(mut e: Editor) { e.search = .None }
+
+pub fn Editor.find_step(mut e: Editor, step: FindStep, now: u64) {
+    let selection = e.doc.selection().range()
+    let found: Option<core.Range> = match e.search {
+        .None => .None
+        .Some(s) => {
+            let ix = match step {
+                .FromSelection => s.matches.next(selection.start)
+                .Next => s.matches.next(selection.end)
+                .Previous => s.matches.previous(selection.start)
+            }
+            match ix { .Some(i) => s.matches.get(i), .None => .None }
+        }
+    }
+    if found is .Some(r) {
+        e.apply(now) { mut d => d.set_selection(core.Selection { anchor: r.start, head: r.end }) }
+    }
+}
+
+/// The find bar's count, once there is something to count.
+pub fn Editor.find_label(e: Editor) -> str {
+    match e.search {
+        .Some(s) => if s.query.is_empty() { "" } else { s.matches.label(e.doc.selection().range()) }
+        .None => ""
+    }
+}
+
+pub fn Editor.find_count(e: Editor) -> u64 {
+    match e.search { .Some(s) => s.matches.len(), .None => 0 }
+}
+
+/// The selection, when it is one of the matches.
+pub fn Editor.current_match(e: Editor) -> Option<core.Range> {
+    let r = e.doc.selection().range()
+    match e.search {
+        .Some(s) => if s.matches.index_of(r) is .Some(_) { .Some(r) } else { .None }
+        .None => .None
+    }
+}
+
+/// Matches on the line at `r`.
+pub fn Editor.matches_in(e: Editor, r: core.Range) -> Vec<core.Range> {
+    match e.search {
+        .Some(s) => [m for m in s.matches.overlapping(r)]
+        .None => []
+    }
+}
+
+// Layout
+
+/// Lays out the lines a `w` by `h` editor shows.
+pub fn Editor.layout(mut e: Editor, w: f32, h: f32) needs { Measure } {
+    e.parse()
+    let wrap = std.num.max<f32>(std.num.min<f32>(w - PAD_X * 2.0, MAX_TEXT_WIDTH), 120.0)
+    let count = e.doc.buffer().line_count()
+    if wrap != e.measured_wrap {
+        e.heights.clear()
+        e.measured_wrap = wrap
+    }
+    while e.heights.len() < count { e.heights.push(DEFAULT_LINE) }
+    e.heights.truncate(count)
+    if !e.selecting {
+        e.active = match e.mode {
+            .Source => core.Range { start: 0, end: 0 }
+            .Formatted => core.active_for_selection(e.doc.buffer(), e.spans, e.structure, e.doc.selection().range())
+        }
+    }
+    e.settle_scroll(h.to_f64())
+
+    let ix: u64 = 0
+    let y = PAD_TOP.to_f64()
+    while ix < count && y + e.heights[ix].to_f64() < e.scroll {
+        y += e.heights[ix].to_f64()
+        ix += 1
+    }
+    let first = ix
+    let old = std.mem.replace(mut e.frame.lines, [])
+    for l in move old {
+        match move l.body {
+            .Text { shaped, .. } => e.drawn.push(shaped)
+            .Grid(g) => { for c in move g.cells { e.drawn.push(c.shaped) } }
+            _ => {}
+        }
+    }
+    let lines: Vec<Line> = []
+    while ix < count && y < e.scroll + h.to_f64() {
+        let line = e.lay(ix, wrap)
+        line.y = (y - e.scroll).to_f32()
+        y += line.height.to_f64()
+        e.heights[ix] = line.height
+        lines.push(line)
+        ix += 1
+    }
+    e.drawn.clear()
+    e.frame = Frame { w, h, x: (w - wrap) / 2.0, wrap, first, reaches_end: ix == count, lines }
+}
+
+priv fn Editor.top_of(e: Editor, line: u64) -> f64 {
+    let y = PAD_TOP.to_f64()
+    for h in e.heights[0..line] { y += h.to_f64() }
+    y
+}
+
+/// Applies a pending jump or caret reveal, and keeps the scroll inside the document.
+priv fn Editor.settle_scroll(mut e: Editor, h: f64) {
+    if e.scroll_to.take() is .Some(line) {
+        e.scroll = e.top_of(std.num.min(line, e.heights.len())) - PAD_TOP.to_f64()
+    } else if e.autoscroll {
+        let line = e.doc.buffer().line_for_offset(e.doc.selection().head)
+        let top = e.top_of(line)
+        let bottom = top + e.heights[line].to_f64()
+        let margin = DEFAULT_LINE.to_f64() * 2.0
+        if top - margin < e.scroll {
+            e.scroll = top - margin
+        } else if bottom + margin > e.scroll + h {
+            e.scroll = bottom + margin - h
+        }
+    }
+    e.autoscroll = false
+    // The last line may scroll up to mid-screen, like a typewriter.
+    let max = std.num.max<f64>(e.top_of(e.heights.len()) - h / 2.0, 0.0)
+    e.scroll = std.num.clamp<f64>(e.scroll, 0.0, max)
+}
+
+pub fn Editor.scroll_by(mut e: Editor, dy: f32) { e.scroll += dy.to_f64() }
+
+/// The first span touching `at` or later.
+priv fn first_span(spans: Vec<core.Span>, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = spans.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if spans[mid].range.end <= at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn Editor.lay(mut e: Editor, ix: u64, wrap: f32) -> Line needs { Measure } {
+    let range = e.doc.buffer().line_range(ix)
+    let first = first_span(e.spans, range.start)
+    let style = if first < e.spans.len() && e.spans[first].range.start <= range.start { e.spans[first].style } else { core.Style {} }
+    let heading: u8 = if range.is_empty() { 0 } else { style.heading }
+    let size = BODY_SIZE * heading_scale(heading)
+    let row = size * if heading > 0 { 1.35 } else { LINE_HEIGHT }
+    if style.code_block {
+        size *= 0.9
+        row = size * 1.5
+    }
+
+    let plan: Option<core.LinePlan> = match e.mode {
+        .Source => .None
+        .Formatted => core.live_line(e.doc.buffer(), e.spans, e.structure, ix, e.active)
+    }
+    let source = e.doc.buffer().slice(range)
+    let looks: Vec<Look> = []
+    let lens: Vec<u64> = []
+    if plan is .Some(p) {
+        match p.kind {
+            .Collapsed => return line_of(range, style, .Collapsed, 0.0)
+            .Rule => return line_of(range, style, .Rule, DEFAULT_LINE)
+            .TableRow { table, row: which } => {
+                return match e.grid_row(table, which, wrap) {
+                    .Some(g) => { let height = g.height(); line_of(range, style, .Grid(g), height) }
+                    .None => line_of(range, style, .Collapsed, 0.0)
+                }
+            }
+            .Text => {
+                let map = core.DisplayLine.new(source, p.replace)
+                for seg in map.segments {
+                    let from = range.start + seg.buffer.start
+                    let to = range.start + seg.buffer.end
+                    let s = first_span(e.spans, from)
+                    if seg.substituted {
+                        if s < e.spans.len() && e.spans[s].range.start < to && !seg.display.is_empty() {
+                            looks.push(Look { style: core.Style { heading, ..e.spans[s].style } })
+                            lens.push(seg.display.len())
+                        }
+                    } else {
+                        while s < e.spans.len() && e.spans[s].range.start < to {
+                            let span = e.spans[s]
+                            looks.push(Look { style: core.Style { heading, ..span.style } })
+                            lens.push(std.num.min(span.range.end, to) - std.num.max(span.range.start, from))
+                            s += 1
+                        }
+                    }
+                }
+                let shaped = e.shape(map.text.clone(), looks, lens, size, row, wrap)
+                let height = shaped.layout.height()
+                let task = p.task
+                return line_of(range, style, .Text { shaped, map: .Some(map), task }, height)
+            }
+        }
+    }
+
+    // Split at the ends of composed text and of the selected match, which are drawn differently.
+    let found = e.current_match()
+    let s = first
+    while s < e.spans.len() && e.spans[s].range.start < range.end {
+        let span = e.spans[s]
+        let at = std.num.max(span.range.start, range.start)
+        let end = std.num.min(span.range.end, range.end)
+        while at < end {
+            let next = end
+            for r in [e.marked, found] {
+                if r is .Some(c) {
+                    if c.start > at { next = std.num.min(next, c.start) } else if c.end > at { next = std.num.min(next, c.end) }
+                }
+            }
+            looks.push(Look { style: core.Style { heading, ..span.style }, marked: holds(e.marked, at), found: holds(found, at) })
+            lens.push(next - at)
+            at = next
+        }
+        s += 1
+    }
+    let shaped = e.shape(source, looks, lens, size, row, wrap)
+    let height = shaped.layout.height()
+    line_of(range, style, .Text { shaped, map: .None, task: .None }, height)
+}
+
+priv fn line_of(range: core.Range, style: core.Style, move body: Body, height: f32) -> Line {
+    Line { range, y: 0.0, height, code_block: style.code_block, quote: style.quote, body }
+}
+
+priv fn holds(r: Option<core.Range>, at: u64) -> bool {
+    match r { .Some(c) => c.contains(at), .None => false }
+}
+
+/// Lays text out, or takes the same layout from the previous frame.
+priv fn Editor.shape(mut e: Editor, move text: str, move looks: Vec<Look>, lens: Vec<u64>, size: f32, row: f32, wrap: f32) -> Shaped needs { Measure } {
+    let runs = [FaceRun { len: lens[i], face: Face { slot: face_of(looks[i].style), size } } for i in 0..looks.len()]
+    for i in 0..e.drawn.len() {
+        let s = e.drawn[i]
+        if s.wrap == wrap && s.layout.row_height == row && s.runs == runs && s.text == text {
+            let .Some(known) = e.drawn.try_remove(i) else { break }
+            // The looks may differ in colour alone.
+            known.looks = looks
+            return known
+        }
+    }
+    let layout = lay_line(text, runs, wrap, row)
+    Shaped { text, looks, runs, wrap, layout }
+}
+
+// Tables
+
+pub fn GridRow.height(g: GridRow) -> f32 {
+    let text = BODY_SIZE * CELL_LINE_HEIGHT
+    for c in g.cells { text = std.num.max<f32>(text, c.shaped.layout.height()) }
+    text + CELL_PAD_Y * 2.0
+}
+
+/// How far a cell's text moves right for its alignment.
+pub fn GridRow.shift(g: GridRow, col: u64) -> f32 {
+    let room = g.columns[col].1 - CELL_PAD_X * 2.0 - g.cells[col].shaped.layout.width()
+    match g.cells[col].align {
+        .Center => room / 2.0
+        .Right => room
+        _ => 0.0
+    }
+}
+
+/// Where a cell's text starts, from the left of the row.
+pub fn GridRow.text_x(g: GridRow, col: u64) -> f32 { g.columns[col].0 + CELL_PAD_X + g.shift(col) }
+
+/// Buffer offset for a click at a point relative to the row: the matching place in the cell's
+/// source when it has no markup, otherwise the start of its text.
+priv fn GridRow.hit(g: GridRow, x: f32, y: f32) -> u64 {
+    let col: u64 = 0
+    while col + 1 < g.cells.len() && x >= g.columns[col].0 + g.columns[col].1 { col += 1 }
+    let c = g.cells[col]
+    if !c.plain { return c.source.start }
+    let at = c.shaped.layout.hit(x - g.text_x(col), y - CELL_PAD_Y)
+    c.source.start + std.num.min(at, c.source.len())
+}
+
+priv fn Editor.shape_cell(mut e: Editor, content: core.Inline, header: bool, wrap: f32) -> Shaped needs { Measure } {
+    let looks = [Look { style: core.Style { strong: r.style.strong || header, ..r.style } } for r in content.runs]
+    e.shape(content.text.clone(), looks, [r.len for r in content.runs], BODY_SIZE, BODY_SIZE * CELL_LINE_HEIGHT, wrap)
+}
+
+/// One row of a table grid, or nothing for the `| --- |` line, which becomes a border.
+priv fn Editor.grid_row(mut e: Editor, table_ix: u64, which: core.TableRow, wrap: f32) -> Option<GridRow> needs { Measure } {
+    let columns = fit_columns(e.column_widths(table_ix), wrap)
+    let table = e.structure.tables[table_ix]
+    let header = which is .Head
+    let rows = table.rows.len()
+    let (body, last): (u64, bool) = match which {
+        .Head => (0, rows == 0)
+        .Body(r) => (r, r + 1 == rows)
+        .Delimiter => return .None
+    }
+    let row = if header { table.head } else { table.rows[body] }
+    let cells: Vec<GridCell> = []
+    for col in 0..row.len() {
+        let cell = row[col]
+        let raw = e.doc.buffer().slice(cell.range)
+        let lead: u64 = 0
+        while lead < raw.len() && is_cell_pad(raw.byte(lead)) { lead += 1 }
+        let end = raw.len()
+        while end > lead && is_cell_pad(raw.byte(end - 1)) { end -= 1 }
+        cells.push(GridCell {
+            shaped: e.shape_cell(cell.content, header, std.num.max<f32>(columns[col].1 - CELL_PAD_X * 2.0, 1.0))
+            align: if col < table.align.len() { table.align[col] } else { .None }
+            source: core.Range { start: cell.range.start + lead, end: cell.range.start + end }
+            plain: raw[lead..end] == cell.content.text
+        })
+    }
+    let (x, w) = columns[columns.len() - 1]
+    .Some(GridRow { columns, width: x + w, cells, header, last })
+}
+
+priv fn is_cell_pad(b: u8) -> bool { b == '|' || b == ' ' || b == '\t' }
+
+/// The width each column wants: its widest cell.
+priv fn Editor.column_widths(mut e: Editor, table_ix: u64) -> Vec<f32> needs { Measure } {
+    let table = e.structure.tables[table_ix]
+    for t in e.tables { if t.key == table.content_hash { return t.natural.clone() } }
+    let natural: Vec<f32> = Vec.filled(table.head.len(), 0.0)
+    for r in 0..table.rows.len() + 1 {
+        let row = if r == 0 { table.head } else { table.rows[r - 1] }
+        for col in 0..row.len() {
+            let w = e.shape_cell(row[col].content, r == 0, std.f32.MAX).layout.width()
+            natural[col] = std.num.max<f32>(natural[col], w.ceil() + CELL_PAD_X * 2.0)
+        }
+    }
+    // Edits inside tables leave stale widths behind.
+    if e.tables.len() >= 256 { e.tables.clear() }
+    e.tables.push(TableWidths { key: table.content_hash, natural: natural.clone() })
+    natural
+}
+
+/// Shrinks columns to fit `wrap`, giving the narrow ones their full width first.
+pub fn fit_columns(natural: Vec<f32>, wrap: f32) -> Vec<(f32, f32)> {
+    let widths = natural.clone()
+    let total: f32 = 0.0
+    for w in natural { total += w }
+    if total > wrap {
+        let order = [i for i in 0..natural.len()]
+        order.sort_by_key { i => natural[i] }
+        let left = wrap
+        for done in 0..order.len() {
+            let share = left / (order.len() - done).to_f32()
+            widths[order[done]] = std.num.min<f32>(natural[order[done]], share)
+            left -= widths[order[done]]
+        }
+    }
+    let out: Vec<(f32, f32)> = []
+    let x: f32 = 0.0
+    for w in widths { out.push((x, w)); x += w }
+    out
+}
+
+// Geometry
+
+/// Display offset for a buffer offset on this line.
+pub fn Line.display_ix(l: Line, offset: u64) -> u64 {
+    let local = std.num.clamp(offset, l.range.start, l.range.end) - l.range.start
+    match l.body {
+        .Text { map: .Some(m), .. } => m.to_display(local)
+        .Text { .. } => local
+        _ => 0
+    }
+}
+
+/// Top left of the caret at `offset` and its row's height, if that line is laid out.
+pub fn Editor.caret(e: Editor, offset: u64) -> Option<(f32, f32, f32)> {
+    for l in e.frame.lines {
+        if offset >= l.range.start && offset <= l.range.end {
+            return match l.body {
+                .Text { shaped, .. } => {
+                    let (x, y) = shaped.layout.caret(l.display_ix(offset))
+                    .Some((e.frame.x + x, l.y + y, shaped.layout.row_height))
+                }
+                _ => .Some((e.frame.x, l.y, DEFAULT_LINE))
+            }
+        }
+    }
+    .None
+}
+
+/// The buffer offset nearest to a point in the editor.
+pub fn Editor.offset_at(e: Editor, px: f32, py: f32) -> u64 {
+    let f = e.frame
+    let end = e.doc.buffer().len()
+    if f.lines.is_empty() { return end }
+    let last = f.lines.len() - 1
+    if py < f.lines[0].y && f.first == 0 { return 0 }
+    if py >= f.lines[last].y + f.lines[last].height && f.reaches_end { return end }
+    // Collapsed lines have no height and can't be hit.
+    let i: u64 = 0
+    while i < last && !(f.lines[i].height > 0.0 && py < f.lines[i].y + f.lines[i].height) { i += 1 }
+    let l = f.lines[i]
+    let x = px - f.x
+    let y = std.num.max<f32>(std.num.min<f32>(py - l.y, l.height - 1.0), 0.0)
+    match l.body {
+        .Grid(g) => g.hit(x, y)
+        .Text { shaped, map, .. } => {
+            let ix = shaped.layout.hit(x, y)
+            let local = match map {
+                // Past the drawn text, land after hidden closing markup too.
+                .Some(m) => if ix >= shaped.text.len() && shaped.layout.is_past_end(x, y) { l.range.len() } else { m.to_buffer(ix) }
+                .None => ix
+            }
+            l.range.start + std.num.min(local, l.range.len())
+        }
+        _ => l.range.start
+    }
+}
+
+/// Buffer range of the task checkbox drawn at a point.
+pub fn Editor.task_at(e: Editor, px: f32, py: f32) -> Option<core.Range> {
+    for l in e.frame.lines {
+        if py < l.y || py >= l.y + l.height { continue }
+        if l.body is .Text { shaped, map: .Some(m), task: .Some(t) } {
+            let h = shaped.layout.row_height
+            for (row, x, w) in shaped.layout.band(m.to_display(t.start), m.to_display(t.end), e.frame.wrap, 0.0) {
+                let (dx, dy) = (px - e.frame.x - x, py - l.y - row.to_f32() * h)
+                if dx >= 0.0 && dx < w && dy >= 0.0 && dy < h {
+                    return .Some(core.Range { start: l.range.start + t.start, end: l.range.start + t.end })
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn Editor.move_vertically(mut e: Editor, down: bool, extend: bool, now: u64) {
+    let head = e.doc.selection().head
+    let goal = e.goal_x
+    let target: Option<u64> = .None
+    if e.caret(head) is .Some((x, y, row)) {
+        goal = .Some(goal.unwrap_or(x))
+        let aim = if down { y + row + 1.0 } else { y - 1.0 }
+        let f = e.frame
+        let last = f.lines[f.lines.len() - 1]
+        let above = aim < f.lines[0].y && f.first > 0
+        let below = aim >= last.y + last.height && !f.reaches_end
+        if !above && !below { target = .Some(e.offset_at(goal.unwrap_or(x), aim)) }
+    }
+    // The target row isn't laid out: go by columns instead.
+    let to = match target {
+        .Some(t) => t
+        .None => {
+            let b = e.doc.buffer()
+            let line = b.line_for_offset(head)
+            let col = head - b.line_range(line).start
+            if down && line + 1 == b.line_count() { b.len() }
+            else if !down && line == 0 { 0 }
+            else {
+                let r = b.line_range(if down { line + 1 } else { line - 1 })
+                b.clip(r.start + std.num.min(col, r.len()))
+            }
+        }
+    }
+    e.apply(now) { mut d => d.move_to(to, extend) }
+    e.goal_x = goal
+}
+
+// Mouse
+
+pub fn Editor.mouse_down(mut e: Editor, x: f32, y: f32, clicks: u32, shift: bool, now: u64) {
+    // Every click on a box toggles it, so a double click toggles twice instead of selecting.
+    if !shift {
+        if e.task_at(x, y) is .Some(r) {
+            let mark = if e.doc.buffer().slice(r) == "[ ]" { "[x]" } else { "[ ]" }
+            e.apply(now) { mut d => { let keep = d.selection(); d.edit(r, mark, .Other, keep, now) } }
+            e.autoscroll = false
+            return
+        }
+    }
+    let offset = e.offset_at(x, y)
+    if clicks > 1 {
+        if e.press is .Some(p) {
+            let near = (p.x - x).abs() <= PRESS_SLOP && (p.y - y).abs() <= PRESS_SLOP
+            if near && p.version == e.doc.version() { offset = p.offset }
+        }
+    } else {
+        e.press = .Some(Press { x, y, offset, version: e.doc.version() })
+    }
+    match clicks {
+        2 => {
+            let w = e.doc.buffer().word_range_at(offset)
+            e.apply(now) { mut d => d.set_selection(core.Selection { anchor: w.start, head: w.end }) }
+        }
+        3 => {
+            let b = e.doc.buffer()
+            let line = b.line_for_offset(offset)
+            let start = b.line_range(line).start
+            let end = if line + 1 < b.line_count() { b.line_range(line + 1).start } else { b.len() }
+            e.apply(now) { mut d => d.set_selection(core.Selection { anchor: start, head: end }) }
+        }
+        _ => {
+            e.selecting = true
+            e.apply(now) { mut d => d.move_to(offset, shift) }
+        }
+    }
+}
+
+pub fn Editor.mouse_drag(mut e: Editor, x: f32, y: f32, now: u64) {
+    if !e.selecting { return }
+    let offset = e.offset_at(x, y)
+    if offset != e.doc.selection().head { e.apply(now) { mut d => d.move_to(offset, true) } }
+}
+
+pub fn Editor.mouse_up(mut e: Editor) { e.selecting = false }
+
+// Typed text
+
+/// Inserts committed text, replacing what an input method was composing.
+pub fn Editor.type_text(mut e: Editor, text: str, now: u64) {
+    e.select_marked(now)
+    e.apply(now) { mut d => d.insert(text, now) }
+    e.marked = .None
+}
+
+/// Shows `text` as being composed, with the caret `caret` bytes into it.
+pub fn Editor.compose(mut e: Editor, text: str, caret: u64, now: u64) {
+    if text.is_empty() && e.marked is .None { return }
+    e.select_marked(now)
+    let start = e.doc.selection().range().start
+    e.apply(now) { mut d =>
+        d.insert(text, now)
+        d.set_selection(core.Selection.cursor(start + std.num.min(caret, text.len())))
+    }
+    e.marked = if text.is_empty() { .None } else { .Some(core.Range { start, end: start + text.len() }) }
+}
+
+priv fn Editor.select_marked(mut e: Editor, now: u64) {
+    if e.marked is .Some(m) { e.apply(now) { mut d => d.set_selection(core.Selection { anchor: m.start, head: m.end }) } }
+}

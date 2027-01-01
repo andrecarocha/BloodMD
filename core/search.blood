@@ -1,0 +1,205 @@
+/// Find in a document: every match of a query, ignoring case, and stepping between them.
+namespace core
+
+/// Every match in one version of a buffer: sorted, non-empty, non-overlapping ranges on grapheme
+/// boundaries.
+@derive(Eq, Show)
+pub struct Matches {
+    priv ranges: Vec<Range> = []
+}
+
+/// Find `query` in `b`, ignoring case. An empty query matches nothing, "aa" occurs twice in
+/// "aaaa", and a match never splits a grapheme: "e" does not match an "e" that carries a
+/// combining accent.
+pub fn Matches.find(b: Buffer, query: str) -> Matches {
+    let needle = folded_str(query)
+    if needle.is_empty() { return Matches {} }
+    let first_len = std.text.decode_char(needle, 0).len
+    let folded = Folded.of(b)
+    let ranges: Vec<Range> = []
+    let from: u64 = 0
+    let (starts, ends) = (Cluster {}, Cluster {})
+    while (try folded.text.find_from(needle, from)).ok() is .Some(at) {
+        let end = at + needle.len()
+        let r = Range.new(folded.source(at, false), folded.source(end, true))
+        let clear = ranges.is_empty() || ranges[ranges.len() - 1].end <= r.start
+        if clear && folded.is_boundary(b, mut starts, at, r.start) && folded.is_boundary(b, mut ends, end, r.end) {
+            ranges.push(r)
+            from = end
+        } else {
+            from = at + first_len
+        }
+    }
+    Matches { ranges }
+}
+
+pub fn Matches.len(m: Matches) -> u64 { m.ranges.len() }
+
+pub fn Matches.get(m: Matches, ix: u64) -> Option<Range> { m.ranges.get_cloned(ix) }
+
+/// Index of the match that is exactly `r`.
+pub fn Matches.index_of(m: Matches, r: Range) -> Option<u64> {
+    let ix = count_leading(m.ranges) { x => x.start < r.start }
+    if ix < m.ranges.len() && m.ranges[ix] == r { .Some(ix) } else { .None }
+}
+
+/// The first match starting at or after `at`, wrapping around to the first one.
+pub fn Matches.next(m: Matches, at: u64) -> Option<u64> {
+    if m.ranges.is_empty() { return .None }
+    let ix = count_leading(m.ranges) { x => x.start < at }
+    .Some(if ix == m.ranges.len() { 0 } else { ix })
+}
+
+/// The last match ending at or before `at`, wrapping around to the last one.
+pub fn Matches.previous(m: Matches, at: u64) -> Option<u64> {
+    if m.ranges.is_empty() { return .None }
+    let ix = count_leading(m.ranges) { x => x.end <= at }
+    .Some(if ix == 0 { m.ranges.len() - 1 } else { ix - 1 })
+}
+
+/// The matches that share at least one byte with `r`.
+pub fn Matches.overlapping(m: Matches, r: Range) -> [Range] {
+    let start = count_leading(m.ranges) { x => x.end <= r.start }
+    let end = count_leading(m.ranges) { x => x.start < r.end }
+    m.ranges.view_of()[start..if end > start { end } else { start }]
+}
+
+/// The find bar's count: "3 of 12" when `selection` is a match, otherwise how many there are.
+pub fn Matches.label(m: Matches, selection: Range) -> str {
+    let total = m.len()
+    if total == 0 { return "No matches" }
+    if m.index_of(selection) is .Some(ix) { return "${with_thousands(ix + 1)} of ${with_thousands(total)}" }
+    if total == 1 { "1 match" } else { "${with_thousands(total)} matches" }
+}
+
+/// How many items at the front satisfy `leads`, when all that do come first.
+priv fn count_leading<T>(xs: Vec<T>, leads: T -> bool) -> u64 {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if leads(xs[mid]) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Append the case-folded form of `c`. Lowercasing sees no context here, so a final sigma is
+/// folded by hand to match the others. "İ" is the one scalar that lowercases to two.
+priv fn push_folded(mut out: str, c: std.text.Char) {
+    if c == 'ς' {
+        out.push("σ")
+    } else if c == 'İ' {
+        out.push("i\u{307}")
+    } else {
+        out.push_char(std.text.lower_char(c))
+    }
+}
+
+priv fn folded_str(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        push_folded(mut out, d.c)
+        i += d.len
+    }
+    out
+}
+
+/// A scalar whose folded form has another byte length, such as "ẞ" to "ß".
+@derive(Copy)
+priv struct Shift {
+    folded: u64
+    folded_len: u64
+    source: u64
+    source_len: u64
+}
+
+/// A buffer's text, case-folded, with the way back to buffer offsets. Between shifts, folded and
+/// source offsets differ by a constant.
+priv struct Folded {
+    text: str
+    shifts: Vec<Shift>
+}
+
+priv fn Folded.of(b: Buffer) -> Folded {
+    let text = std.text.with_capacity(b.len())
+    let shifts: Vec<Shift> = []
+    let base: u64 = 0
+    for c in b.chunks {
+        if c.size.scalars == c.size.bytes {
+            text.push(std.text.ascii_lower_str(c.text))
+        } else {
+            fold_scalars(c.text, base, mut text, mut shifts)
+        }
+        base += c.text.len()
+    }
+    Folded { text, shifts }
+}
+
+/// Append the folded form of `chunk`, which starts at buffer offset `base`.
+priv fn fold_scalars(chunk: str, base: u64, mut text: str, mut shifts: Vec<Shift>) {
+    let i: u64 = 0
+    while i < chunk.len() {
+        let d = std.text.decode_char(chunk, i)
+        let at = text.len()
+        push_folded(mut text, d.c)
+        let folded_len = text.len() - at
+        if folded_len != d.len {
+            shifts.push(Shift { folded: at, folded_len, source: base + i, source_len: d.len })
+        }
+        i += d.len
+    }
+}
+
+/// The grapheme last looked at. Its offsets only go up, so looking back never goes past its end, and
+/// one that covers a whole document is walked once, not once per match.
+@derive(Copy)
+priv struct Cluster { start: u64 = 0, end: u64 = 0 }
+
+priv fn Cluster.is_boundary(mut c: Cluster, b: Buffer, at: u64) -> bool {
+    if at > c.end {
+        if at >= b.len() { return at == b.len() }
+        let start = b.grapheme_at(at, c.end)
+        c = Cluster { start, end: b.next_grapheme(start) }
+    }
+    at == c.start || at == c.end
+}
+
+/// Whether folded offset `at`, which maps to buffer offset `source`, is a grapheme boundary in `b`.
+/// Two scalars below U+0300, where the combining marks start, always have one between them unless
+/// they are "\r\n". Folding turns only letters into them, so the folded text can tell. The rest asks
+/// the buffer.
+priv fn Folded.is_boundary(f: Folded, b: Buffer, mut near: Cluster, at: u64, source: u64) -> bool {
+    if at > 0 && at < f.text.len() && f.text.byte(at) < 0xCC {
+        let before = f.text.byte(at - 1)
+        // The byte before may follow a lead byte under 0xCC.
+        if before < 128 || (f.text.byte(at - 2) >= 0xC2 && f.text.byte(at - 2) < 0xCC) {
+            return before != '\r' || f.text.byte(at) != '\n'
+        }
+    }
+    near.is_boundary(b, source)
+}
+
+/// Buffer offset for folded offset `at`. Inside a scalar that folded to several, a start maps to
+/// the scalar's start and an end to its end, so a match covers whole source scalars.
+priv fn Folded.source(f: Folded, at: u64, end: bool) -> u64 {
+    let ix = count_leading(f.shifts) { s => s.folded < at }
+    if ix == 0 { return at }
+    let shift = f.shifts[ix - 1]
+    let folded_end = shift.folded + shift.folded_len
+    if at >= folded_end { return shift.source + shift.source_len + (at - folded_end) }
+    if end { shift.source + shift.source_len } else { shift.source }
+}
+
+/// `n` with thousands separators: 12,345.
+priv fn with_thousands(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for ix in 0..digits.len() {
+        if ix > 0 && (digits.len() - ix) % 3 == 0 { out.push(",") }
+        let digit: view str = digits[ix..ix + 1]
+        out.push(digit)
+    }
+    out
+}

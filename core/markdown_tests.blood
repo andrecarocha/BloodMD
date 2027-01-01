@@ -1,0 +1,381 @@
+namespace core
+
+/// Style names at `offset`, as in the golden files.
+priv fn style_at(text: str, offset: u64) -> Style {
+    let (spans, _) = analyze(text)
+    for s in spans { if s.range.contains(offset) { return s.style } }
+    Style {}
+}
+
+/// The syntax spans, joined with commas.
+priv fn syntax_text(text: str) -> str { syntax_before(text, text.len()) }
+
+priv fn syntax_before(text: str, end: u64) -> str {
+    let (spans, _) = analyze(text)
+    let found: Vec<str> = []
+    for s in spans { if s.style.syntax && s.range.start < end { found.push(text[s.range.start..s.range.end].clone()) } }
+    std.text.join(found, ",")
+}
+
+priv fn offsets(text: str, wanted: Style -> bool) -> Vec<u64> {
+    let (spans, _) = analyze(text)
+    let found: Vec<u64> = []
+    for s in spans { if wanted(s.style) { for at in s.range.start..s.range.end { found.push(at) } } }
+    found
+}
+
+/// Offsets of the `>` bytes that are syntax.
+priv fn syntax_gts(text: str) -> Vec<u64> {
+    let b: [u8] = text
+    let found: Vec<u64> = []
+    for at in offsets(text, { s => s.syntax }) { if b[at] == '>' { found.push(at) } }
+    found
+}
+
+priv fn list_markers(text: str) -> Vec<u64> { offsets(text, { s => s.list_marker }) }
+
+priv fn outline(text: str) -> Vec<OutlineItem> {
+    let (_, s) = analyze(text)
+    s.headings
+}
+
+priv fn titles(text: str) -> str {
+    let found: Vec<str> = []
+    for h in outline(text) { found.push(h.title.clone()) }
+    std.text.join(found, ",")
+}
+
+priv fn structure_of(text: str) -> Structure {
+    let (_, s) = analyze(text)
+    s
+}
+
+priv fn find(text: str, part: str) -> u64 { std.bytes.find(text, 0, text.len(), part) }
+
+priv const FRONT: str = "---\ntitle: Hello\ntags: [a, b]\n---\n\n# Real heading\n\nBody text.\n"
+
+test "every fixture gives Tern's output" {
+    provide { std.sys.SystemFs } {
+        let dir = "core/fixtures/markdown"
+        let compared: u64 = 0
+        for entry in std.sys.Fs.list(dir)? {
+            if !entry.name.ends_with(".md") { continue }
+            let name: view str = entry.name[..entry.name.len() - 3]
+            let got = dump_markdown(std.sys.Fs.read_text("$dir/$name.md")?)
+            std.test.assert_eq_str("$name", got, std.sys.Fs.read_text("$dir/$name.golden")?)
+            compared += 1
+        }
+        assert compared == 54
+    }
+}
+
+test "spans are contiguous and cover the text" {
+    let text = "# Hi **there**\n\nSome `code` and [link](http://x.y).\n\n- a\n- [ ] b\n"
+    let (spans, _) = analyze(text)
+    let at: u64 = 0
+    for s in spans {
+        assert s.range.start == at
+        at = s.range.end
+    }
+    assert at == text.len()
+}
+
+test "heading hashes are syntax" {
+    let hash = style_at("## Title", 0)
+    assert hash.syntax && hash.heading == 2
+    let title = style_at("## Title", 3)
+    assert !title.syntax && title.heading == 2
+}
+
+test "strong text in a heading has both styles" {
+    let s = style_at("# a **b**", 6)
+    assert s.strong && s.heading == 1 && !s.syntax
+    assert style_at("# a **b**", 4).syntax
+}
+
+test "inline code and a link's URL" {
+    let text = "x `y` [t](u)"
+    assert style_at(text, 2).syntax
+    assert style_at(text, 3).code
+    assert style_at(text, 7).link
+    let url = style_at(text, 10)
+    assert url.url && url.syntax
+}
+
+test "ordered list markers" {
+    assert list_markers("1. one\n2. two\n") == [0, 1, 7, 8]
+}
+
+test "fenced code has quiet fences" {
+    let text = "```rust\nlet x = 1;\n```\n"
+    assert style_at(text, 0).syntax
+    let body = style_at(text, 9)
+    assert body.code_block && !body.syntax
+    assert style_at(text, 20).syntax
+}
+
+test "every marker of a nested quote is syntax" {
+    let text = "> > nested quote\n> > second nested line\n"
+    assert syntax_text(text) == ">,>,>,>"
+    assert offsets(text, { s => !s.quote }).is_empty()
+}
+
+test "quote markers inside a list are syntax" {
+    assert syntax_text("- > quoted item\n  > second line\n") == ">,>"
+    assert syntax_text("> - > deep\n>   > deeper\n") == ">,>,>,>"
+}
+
+test "a lazy line of a quote has no marker" {
+    let text = "> first line\nlazy continuation\n"
+    assert syntax_text(text) == ">"
+    assert style_at(text, 13).quote && !style_at(text, 13).syntax
+}
+
+test "a > in code or HTML inside a quote is content" {
+    assert syntax_text(">     > code\n") == ">"
+    let text = "> ```\n> > x\n> ```\n"
+    assert syntax_text(text) == ">,```\n>,> ```"
+    assert !style_at(text, 8).syntax && style_at(text, 8).code_block
+    let python = "> ```r\n> >>> 1 + 1\n> ```\n"
+    for at in 9..12 { assert !style_at(python, at).syntax }
+    assert syntax_text("> <div>\n> > x\n> </div>\n") == ">,>,>"
+    let nested = "> > ```\n> > > x\n> > ```\n"
+    assert syntax_text(nested) == ">,>,```\n>,>,>,> ```"
+    assert !style_at(nested, 12).syntax
+}
+
+test "a > four columns into a lazy line is content" {
+    assert syntax_text("> a\n    > b\n") == ">"
+    assert syntax_text("- > a\n      > b\n") == ">"
+    assert syntax_text("> a\n   > b\n") == ">,>"
+}
+
+test "quote prefixes inside code spans and inline HTML are syntax" {
+    assert syntax_gts("> a `code\n> span` b\n") == [0, 10]
+    assert syntax_gts("> a `code\r\n> span` b\r\n") == [0, 11]
+    assert syntax_gts("> a <span\n> class=\"x\">t</span>\n") == [0, 10]
+    assert syntax_gts("> > a `x\n> > y` z\n") == [0, 2, 9, 11]
+}
+
+test "continuation prefixes follow the parser for tabs and lists" {
+    assert syntax_gts(">\t> a `x\n>\t> y` z\n") == [0, 2, 9, 11]
+    assert syntax_gts("> \t> a `x\n> \t> y` z\n") == [0, 3, 10, 13]
+    // Four columns past the list's content, not past the margin.
+    assert syntax_gts("- - > a `x\n    > y` z\n") == [4, 15]
+    // A lazy line: the inner marker is too far in, so it is text.
+    assert syntax_gts("> > a `x\n> \t    > y` z\n") == [0, 2, 9]
+    // An inline comment keeps the prefix.
+    assert syntax_gts("> a <!-- x\n> y --> b\n") == [0]
+}
+
+test "items indented with tabs have markers" {
+    assert list_markers("- a\n\t- child\n") == [0, 5]
+    assert list_markers("- a\n\t- [ ] task\n") == [0, 5, 7, 8, 9]
+    assert list_markers(">\t- a\n") == [2]
+    assert list_markers("1. a\n\t1) b\n") == [0, 1, 6, 7]
+}
+
+test "a setext heading may start with a hash" {
+    let text = "#hashtag\n===\n"
+    assert !style_at(text, 0).syntax && style_at(text, 0).heading == 1
+    assert style_at(text, 9).syntax
+    assert structure_of(text).collapsed == [9]
+    assert syntax_text("#5 priority\n---\n") == "---\n"
+    assert style_at("#5 priority\n---\n", 0).heading == 2
+}
+
+test "a closing fence is indented at most three columns" {
+    let text = "```\ncode\n    ```\n"
+    assert syntax_text(text) == "```\n"
+    assert !style_at(text, 13).syntax
+    assert structure_of(text).collapsed == [0]
+    assert syntax_text("```\ncode\n   ```\n") == "```\n,   ```"
+    assert syntax_text("> ```\n> x\n>     ```\n") == ">,```\n>,>"
+}
+
+test "a closing fence matches the opening one" {
+    assert syntax_text("````\ncode\n```\n") == "````\n"
+    assert syntax_text("~~~\ncode\n```\n") == "~~~\n"
+    assert syntax_text("```\ncode\n`````  \n") == "```\n,`````  "
+}
+
+test "backslashes of escapes and hard breaks are syntax" {
+    assert syntax_text("\\*lit\\* 1\\. \\\\ \\a") == "\\,\\,\\,\\"
+    assert syntax_text("line\\\nnext") == "\\"
+    assert syntax_text("`\\*`") == "`,`"
+}
+
+test "autolink brackets are syntax" {
+    assert syntax_text("<https://x.y> <me@x.y>") == "<,>,<,>"
+    assert style_at("<https://x.y>", 1).link
+    assert syntax_text("<a:b") == ""
+}
+
+test "a reference link shows only its text" {
+    let defs = "\n\n[d]: /u\n[i]: a.png\n"
+    let cases = [
+        ("[the text][d]", "[,][d]"), ("[d][]", "[,],[]"), ("[d]", "[,]"), ("![alt][i]", "![,][i]"),
+        ("[*a* \\]][d]", "[,*,*,\\,][d]"), ("[unknown]", ""),
+    ]
+    for (text, want) in cases { assert syntax_before("$text$defs", text.len()) == want }
+    assert style_at("[the text][d]$defs", 1).link
+}
+
+test "link definitions are syntax and blocks" {
+    let text = "para\n\n[d]: /u 'title'\n[d]: /dup\n> [q]:\n> /quoted\n"
+    assert syntax_text(text) == "[d]: /u 'title',[d]: /dup,>,[q]:,>,/quoted"
+    let blocks = structure_of(text).blocks
+    let found = false
+    for i in 0..blocks.len() {
+        if blocks[i].start == find(text, "[d]") { found = true }
+        assert i == 0 || blocks[i - 1].end <= blocks[i].start
+    }
+    assert found
+}
+
+test "footnote labels and list markers are not definitions" {
+    assert syntax_text("x[^1]\n\n[^1]: note\n\n- [d]: /u\n") == "[d]: /u"
+}
+
+test "character references decode and stay content" {
+    let text = "AT&amp;T &copy; &#169; &#xA9; &#10; &#13; &#x2028; &nbsp; &emsp; &bogus; `&amp;`"
+    let found = ""
+    for e in structure_of(text).entities {
+        let source: view str = text[e.range.start..e.range.end]
+        found.push("$source=${e.text},")
+    }
+    assert found == "&amp;=&,&copy;=©,&#169;=©,&#xA9;=©,&#10;= ,&#13;= ,&#x2028;= ,&nbsp;=\u{a0},&emsp;=\u{2003},"
+    assert !style_at(text, 2).syntax
+}
+
+test "an empty document has one empty span" {
+    let (spans, _) = analyze("")
+    assert spans.len() == 1 && spans[0].range == Range.new(0, 0)
+}
+
+test "the outline lists headings in order" {
+    let text = "# One\n\ntext\n\n## Two `code`\n\nSetext\n---\n"
+    let items = outline(text)
+    assert titles(text) == "One,Two code,Setext"
+    assert items[1].level == 2
+    assert items[1].offset == find(text, "##")
+}
+
+test "front matter is not a heading or a rule" {
+    assert titles(FRONT) == "Real heading"
+    assert style_at(FRONT, 5).heading == 0
+    assert structure_of(FRONT).rules.is_empty()
+}
+
+test "front matter is one quiet block" {
+    let fence = style_at(FRONT, 0)
+    assert fence.syntax && fence.code_block
+    let body = style_at(FRONT, 4)
+    assert body.meta && body.code_block && !body.syntax
+    assert !style_at(FRONT, 37).meta
+    assert structure_of(FRONT).blocks[0] == Range.new(0, 33)
+}
+
+test "front matter stays meta beside a link definition" {
+    let text = "---\ntitle: Hello\n---\n\nSee [docs][d].\n\n[d]: https://x.y\n"
+    assert style_at(text, 4).meta && !style_at(text, 4).syntax
+    assert style_at(text, 38).syntax
+}
+
+test "front matter does not count as words" {
+    assert stats(FRONT).words == 4
+    assert stats("---\ntitle: Hello\n---").words == 0
+}
+
+test "front matter with CRLF endings" {
+    let text = FRONT.replace("\n", "\r\n")
+    let items = outline(text)
+    assert items.len() == 1 && items[0].offset == find(text, "# Real")
+    assert stats(text).words == 4
+}
+
+test "dashes after the first byte are not front matter" {
+    let text = "intro\n\n---\ntitle: x\n---\n"
+    assert structure_of(text).rules == [7]
+    assert titles(text) == "title: x"
+    assert structure_of(" ---\ntitle: x\n---\n").rules == [1]
+}
+
+test "front matter without an end is Markdown" {
+    assert structure_of("---\ntitle: x\n").rules == [0]
+    assert stats("---\ntitle: x\n").words == 2
+}
+
+test "front matter after a byte order mark" {
+    let text = "\u{feff}$FRONT"
+    assert front_matter(text) == .Some(Range.new(0, 36))
+    assert titles(text) == "Real heading"
+    assert stats(text).words == 4
+    assert style_at(text, 3).syntax && style_at(text, 3).code_block
+    assert style_at(text, 7).meta
+    assert structure_of(text).blocks[0] == Range.new(0, 36)
+    assert structure_of(text).rules.is_empty()
+}
+
+test "outline titles stay on one line" {
+    for text in ["Foo\nbar\n===\n", "Foo  \nbar\n===\n", "Foo\\\nbar\n===\n"] { assert titles(text) == "Foo bar" }
+    assert titles("# a&#10;b&#13;c\n\n## d&#x2028;e\n") == "a b c,d e"
+    assert titles("# f&#11;g&#12;h&#x85;i&#x2029;j\n") == "f g h i j"
+    let text = "---\ntitle: x\n---\n\nFoo&#10;x\nbar  \nbaz\n===\n"
+    assert titles(text) == "Foo x bar baz"
+    assert outline(text)[0].offset == find(text, "Foo")
+}
+
+test "a caret in front matter has no heading" {
+    let items = outline(FRONT)
+    assert heading_at(items, find(FRONT, "Hello")) == .None
+    assert heading_at(items, find(FRONT, "---\n\n")) == .None
+    assert heading_at(items, find(FRONT, "# Real")) == .Some(0)
+    assert heading_at(items, FRONT.len()) == .Some(0)
+}
+
+test "heading_at finds the section that holds the offset" {
+    let text = "intro\n\n# One\n\nbody\n\n## Two\n\nend\n"
+    let items = outline(text)
+    let two = find(text, "## Two")
+    assert heading_at(items, 0) == .None
+    assert heading_at(items, find(text, "# One")) == .Some(0)
+    assert heading_at(items, find(text, "body")) == .Some(0)
+    assert heading_at(items, two - 1) == .Some(0)
+    assert heading_at(items, two) == .Some(1)
+    assert heading_at(items, text.len()) == .Some(1)
+    assert heading_at([], 5) == .None
+}
+
+test "words and reading time" {
+    let s = stats("Hello, world! It's fast.")
+    assert s.words == 4 && s.reading_minutes() == 1
+    assert stats("").reading_minutes() == 1
+    assert Stats { words: 238 }.reading_minutes() == 1
+    assert Stats { words: 239 }.reading_minutes() == 2
+}
+
+test "only assigned letters and numbers make a word" {
+    // U+058C is unassigned.
+    assert stats("\u{58c} \u{e9} \u{661} \u{2014}").words == 2
+}
+
+/// Quadratic work on 200 KB would run into the timeout.
+@timeout(ms: 60000)
+test "hostile documents stay fast" {
+    let units = [
+        "*", "_", "*a", "a**b", "*a_ ", "~~a ", "[", "]", "[]", "![", "[a](", "[a](<b", "[a", "[a][", "[^", "[^a]",
+        "`a``b", "<", "<!", "<a ", "<a b=\"", "<!--a ", "<![CDATA[", "<?", "<a:", "&", "&#", "\\", "|", ">", "> ",
+        "> a\n\n", "- ", "-\n", "1. ", "[a]: b\n", "[a\n", "[a]: b \"\n", "```\n", "[a](b (", "|a|b|\n", "> ```\n",
+    ]
+    for unit in units {
+        let text = unit.repeat(200000 / unit.len())
+        let (spans, _) = analyze(text)
+        assert spans[spans.len() - 1].range.end == text.len()
+    }
+    let prefixes = "    >  >  >\n".repeat(15000)
+    assert style_at("`a\n${prefixes}b`", 3).code
+    let blank = "\n".repeat(100000)
+    let nested = "- ".repeat(50000)
+    assert structure_of("${nested}x\n$blank").blocks.len() == 1
+}
