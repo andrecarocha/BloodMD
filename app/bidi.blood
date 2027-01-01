@@ -127,6 +127,20 @@ priv fn split(from: u64, to: u64, right_to_left: bool, same: |u64, u64| -> bool)
     out
 }
 
+/// Cuts long right-to-left stretches after a space, because CoreText takes time with the square of
+/// their length to place their letters.
+priv fn short_stretches(stretches: Vec<(u64, u64)>, starts: Vec<u64>, levels: Vec<u8>, bytes: Vec<u8>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for (a, b) in stretches {
+        let from = a
+        if levels[a] % 2 == 1 {
+            for i in a + 1..b { if i - from >= 256 && bytes[starts[i - 1]] == ' ' { out.push((from, i)); from = i } }
+        }
+        out.push((from, b))
+    }
+    out
+}
+
 /// `lay_line` for text that holds right-to-left letters.
 priv fn lay_mixed(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> LineLayout needs { Measure } {
     let bytes = std.bytes.of_str(text)
@@ -153,11 +167,24 @@ priv fn lay_mixed(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> 
     starts.push(n)
     pair_brackets(text, starts, mut levels, base)
     ui.tokens.bidi_resolve_implicit_in_place(mut levels, base)
+    // A tab and the spaces before it go with the line (rule L1).
+    let line_level: u8 = if base { 1 } else { 0 }
+    let to_tab = false
+    for k in 0..count {
+        let i = count - 1 - k
+        let b = bytes[starts[i]]
+        to_tab = b == '\t' || to_tab && b == ' '
+        if to_tab { levels[i] = line_level }
+    }
 
     // How far along the line each byte is, in reading order.
     let along: Vec<f32> = Vec.filled(n + 1, 0.0)
     let total: f32 = 0.0
-    for (a, b) in split(0, count, false, { i, j => levels[i] == levels[j] && runs[run_of[i]].face == runs[run_of[j]].face }) {
+    let measured = split(0, count, false) { i, j =>
+        // Measured as it will be drawn: whole across looks if it runs right to left, else run by run.
+        levels[i] == levels[j] && if levels[i] % 2 == 1 { runs[run_of[i]].face == runs[run_of[j]].face } else { run_of[i] == run_of[j] }
+    }
+    for (a, b) in short_stretches(measured, starts, levels, bytes) {
         let part = text[starts[a]..starts[b]]
         let odd = levels[a] % 2 == 1
         let mark = if odd && direction(part) is .None { RIGHT_TO_LEFT_MARK } else { "" }
@@ -183,10 +210,12 @@ priv fn lay_mixed(text: str, runs: Vec<FaceRun>, wrap: f32, row_height: f32) -> 
         let shown = levels[first..last].to_vec()
         // Spaces at the end of a row go with the line.
         let i = shown.len()
-        while i > 0 && is_space(bytes[starts[first + i - 1]]) { i -= 1; shown[i] = if base { 1 } else { 0 } }
+        while i > 0 && is_space(bytes[starts[first + i - 1]]) { i -= 1; shown[i] = line_level }
         let order: Vec<ui.tokens.BidiRun> = []
         ui.tokens.bidi_coalesce_and_reorder(shown, mut order)
-        let x: f32 = 0.0
+        // Spaces at a wrap hang past the edge, which is the left one if the line runs that way.
+        let hang = if base && r + 1 < rows.len() { along[rows[r].end] - along[starts[first + i]] } else { 0.0 }
+        let x = -hang
         for v in order {
             let odd = v.is_rtl()
             let from = first + v.start
@@ -227,7 +256,9 @@ pub fn LineLayout.hit_mixed(l: LineLayout, m: Mixed, x: f32, r: u64) -> u64 {
     let row = l.rows[r]
     let is_last = r + 1 == l.rows.len()
     if is_last && if m.right_to_left { x < 0.0 } else { x > l.ends[r] } { return row.end }
-    let at = std.num.clamp<f32>(x, 0.0, l.ends[r])
+    let left: f32 = 0.0
+    for p in l.pieces { if p.row == r { left = std.num.min<f32>(left, p.x) } }
+    let at = std.num.clamp<f32>(x, left, l.ends[r])
     let best = row.start
     let best_d = std.f32.MAX
     for p in l.pieces {
@@ -266,7 +297,10 @@ pub fn LineLayout.band_mixed(l: LineLayout, m: Mixed, from: u64, to: u64, wrap: 
             strips.push((p.x + before, m.along[b] - m.along[a]))
         }
         if !m.right_to_left { strips.push((l.ends[r], more)) }
-        for (x, w) in strips {
+        for (at, width) in strips {
+            // Spaces that hang off the left aren't highlighted.
+            let hidden = if r + 1 < l.rows.len() { std.num.max<f32>(-at, 0.0) } else { 0.0 }
+            let (x, w) = (at + hidden, width - hidden)
             if w <= 0.0 { continue }
             let n = out.len()
             let touches = n > 0 && out[n - 1].0 == r && x - (out[n - 1].1 + out[n - 1].2) < 0.01

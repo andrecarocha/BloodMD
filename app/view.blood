@@ -120,8 +120,10 @@ priv fn draw_cuts(s: Shaped, x: f32, y: f32, view_h: f32, t: Theme, clip: ui.Sty
         let top = y + p.row.to_f32() * h
         if !p.glyphs.cut || top > view_h || top + h < 0.0 { continue }
         let run = s.layout.faces[p.run]
-        area(mut v, "$x $y ${p.start}", R(x + p.x, top, p.w, h), clip) { mut v =>
-            label(mut v, s.glyphs_of(p), R(p.glyphs.x - p.x, 0.0, s.layout.width() + 40.0, h), run.size, run.slot, text_color(s.looks[p.run], t), .Left)
+        // `ui` can't place a box above the top, so a row that starts there gets a shorter one.
+        let above = std.num.min<f32>(top, 0.0)
+        area(mut v, "$x $y ${p.start}", R(x + p.x, top - above, p.w, h + above), clip) { mut v =>
+            label(mut v, s.glyphs_of(p), R(p.glyphs.x - p.x, above, s.layout.width() + 40.0, h), run.size, run.slot, text_color(s.looks[p.run], t), .Left)
         }
     }
 }

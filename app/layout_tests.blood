@@ -95,6 +95,19 @@ layer Measure.Both: Measure {
     }
 }
 
+/// `Measure.Both` with a tab stop every 100.
+layer Measure.Tabs: Measure {
+    fn offsets(text: Vec<u8>, face: Face, stops: Vec<u64>, mut out: Vec<f32>) {
+        provide { Measure.Both } { Measure.offsets(text, face, stops, mut out) }
+        let shift: f32 = 0.0
+        for i in 1..stops.len() {
+            let before = out[i - 1]
+            if text[stops[i] - 1] == '\t' { shift = (((before / 100.0).floor() + 1.0) * 100.0) - out[i] }
+            out[i] += shift
+        }
+    }
+}
+
 /// A line laid out from its runs, in alternating looks of one face.
 priv fn mixed(parts: Vec<str>, wrap: f32) -> (str, LineLayout) needs { Measure } {
     let text = std.text.join(parts, "")
@@ -122,18 +135,20 @@ test "right-to-left text wraps and starts on the right" {
     provide { Measure.Both } {
         let (text, l) = mixed(["שלום עולם"], 60.0)
         assert seen(l, text) == [" םולש", "םלוע"]
-        assert [(p.row, p.x, p.w) for p in l.pieces] == [(0, 0.0, 50.0), (1, 0.0, 40.0)]
-        // The space at the wrap isn't drawn, so the word starts where its glyphs do.
-        assert l.pieces[0].glyphs == Glyphs { start: 0, end: 8, x: 10.0, mark: false, cut: false }
-        assert l.caret(0) == (50.0, 0.0) && l.caret(2) == (40.0, 0.0)
+        assert [(p.row, p.x, p.w) for p in l.pieces] == [(0, -10.0, 50.0), (1, 0.0, 40.0)]
+        // The space at the wrap hangs off the left.
+        assert l.pieces[0].glyphs == Glyphs { start: 0, end: 8, x: 0.0, mark: false, cut: false }
+        assert l.caret(0) == (40.0, 0.0) && l.caret(2) == (30.0, 0.0)
         assert l.caret(9) == (40.0, 20.0) && l.caret(text.len()) == (0.0, 20.0)
-        assert l.hit(49.0, 5.0) == 0 && l.hit(1.0, 25.0) == text.len() && l.hit(31.0, 25.0) == 11
+        assert l.hit(39.0, 5.0) == 0 && l.hit(1.0, 25.0) == text.len() && l.hit(31.0, 25.0) == 11
         // The end of a wrapped row is the start of the next, so a click there stays before the space.
-        assert l.hit(1.0, 5.0) == 8
+        assert l.hit(-9.0, 5.0) == 8 && l.hit(-500.0, 5.0) == 8
         assert l.is_past_end(-1.0, 25.0) && !l.is_past_end(60.0, 25.0)
+        let (_, two) = mixed(["שלום  עולם"], 60.0)
+        assert two.hit(-19.0, 5.0) == 9
         // From the second letter to the second letter of the next row.
-        assert l.band(2, 11, 60.0, 0.0) == [(0, 0.0, 40.0), (1, 30.0, 10.0)]
-        assert l.band(2, 9, 60.0, 0.0) == [(0, 0.0, 40.0)]
+        assert l.band(2, 11, 60.0, 0.0) == [(0, 0.0, 30.0), (1, 30.0, 10.0)]
+        assert l.band(2, 9, 60.0, 0.0) == [(0, 0.0, 30.0)]
         assert l.band(9, text.len(), 60.0, 6.0) == [(1, -6.0, 46.0)]
         assert width_of(text, TEN) == 90.0
     }
@@ -163,6 +178,10 @@ test "letters, numbers and punctuation of both directions stand in reading order
             (["אב [x] $5 - 6"], "$5 - 6 ]x[ בא"),
             (["אב [x] גד 5 - 7"], "7 - 5 דג ]x[ בא"),
             (["אב [x] 10:30 - 5%"], "10:30 - 5% ]x[ בא"),
+            (["a ٣٤ ٥٦ b"], "a ٥٦ ٣٤ b"),
+            (["a ٣ (5)"], "a ٣ (5)"),
+            (["one אב \tגד\tהו"], "one בא \tדג\tוה"),
+            (["אב one\ttwo"], "two\tone בא"),
             (["אב 2024 גד"], "דג 2024 בא"),
             (["# ", "אב"], "בא #"),
             (["- ", "[ ] ", "אב"], "בא ] [ -"),
@@ -191,6 +210,21 @@ test "looks that differ inside a word don't break its joined letters" {
         let (_, l) = mixed(["ab ", "ال", "سلام"], 1000.0)
         let whole = Glyphs { start: 3, end: 15, x: 30.0, mark: false, cut: true }
         assert [(p.start, p.end, p.x, p.glyphs == whole) for p in l.pieces] == [(0, 3, 0.0, false), (7, 15, 30.0, true), (3, 7, 70.0, true)]
+    }
+}
+
+test "left-to-right text beside right-to-left text is measured run by run, as it is drawn" {
+    provide { Measure.Tabs } {
+        let (_, l) = mixed(["ab", "\tcd ", "שלום"], 1000.0)
+        assert [(p.start, p.x, p.w) for p in l.pieces] == [(0, 0.0, 20.0), (2, 20.0, 130.0), (6, 150.0, 40.0)]
+    }
+}
+
+test "long right-to-left text is measured in short stretches and keeps every letter" {
+    provide { Measure.Both } {
+        let (_, l) = mixed(["שלום עולם ".repeat(200)], std.f32.MAX)
+        assert l.pieces.len() == 1 && l.width() == 20000.0
+        for k in [0u64, 57, 190] { assert l.caret(k * 18).0 == 20000.0 - k.to_f32() * 100.0 }
     }
 }
 
@@ -235,7 +269,7 @@ test "clicking on a letter of either direction lands beside it" (seed: u64, mut 
             at = std.text.next_grapheme(text, at)
         }
         let covered: u64 = 0
-        for p in l.pieces { covered += p.end - p.start; assert p.w > 0.0 && p.x >= 0.0 && p.x + p.w <= l.width() }
+        for p in l.pieces { covered += p.end - p.start; assert p.w > 0.0 && (p.x >= 0.0 || p.row + 1 < l.rows.len()) && p.x + p.w <= l.width() }
         assert covered == text.len()
     }
 }

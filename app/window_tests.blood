@@ -214,7 +214,7 @@ test "a right-to-left query is as wide as its letters, with the caret on the lef
         let w = window("text")
         let _ = run(mut w, .Find)
         write(mut w, "שלום")
-        assert w.query_w == 52.0 && w.query_end == 0.0
+        assert w.query_w == 52.0 && w.query_end == 0.0 && w.ime_box().x == w.field_box().x + 8.0
         // Composed letters are underlined where they stand: after English, at the left of their word.
         write(mut w, " ab ")
         w.compose("גד", 4, 0)
@@ -431,6 +431,27 @@ test "clicking a task box far from the caret doesn't scroll" {
         w.mouse_up(x, y, 0)
         w.layout()
         assert text_of(w).contains("[x]") && top > 0 && w.editor.frame.lines[0].range.start == top
+    }
+}
+
+test "a click below a task's box, on its second row, doesn't tick it" {
+    provide { Measure.Fixed } {
+        let w = formatted("top\n\n- [ ] ${"milk ".repeat(60)}")
+        let (x, _) = first_box(w)
+        let l = w.editor.frame.lines[2]
+        w.mouse_down(x, TITLEBAR_H + l.y + l.height - 2.0, 1, false, 0)
+        w.mouse_up(x, TITLEBAR_H + l.y + l.height - 2.0, 0)
+        assert text_of(w).contains("[ ]")
+    }
+}
+
+test "the wheel scrolls the outline over the outline, and nothing over the status bar" {
+    provide { Measure.Fixed } {
+        let w = window("# One\n\ntext\n".repeat(100))
+        w.wheel(600.0, w.h - 5.0, 100.0)
+        w.wheel(60.0, 400.0, 100.0)
+        w.layout()
+        assert w.outline_scroll == 100.0 && w.editor.frame.first == 0 && w.editor.frame.lines[0].y == PAD_TOP
     }
 }
 
